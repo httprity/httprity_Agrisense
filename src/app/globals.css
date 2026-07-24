@@ -1,0 +1,93 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  @apply bg-ink-900 text-slate-100 antialiased;
+  background-image:
+    radial-gradient(1200px 600px at 100% -10%, rgba(34, 197, 94, 0.1), transparent),
+    radial-gradient(900px 500px at -10% 110%, rgba(161, 133, 95, 0.08), transparent);
+  background-attachment: fixed;
+}
+
+/* Scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2a3a5c transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background: #2a3a5c;
+  border-radius: 8px;
+}
+
+@layer components {
+  .card {
+    @apply rounded-2xl border border-white/10 bg-ink-800/70 p-4 shadow-lg backdrop-blur;
+  }
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-xs font-medium text-slate-200;
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply btn bg-brand-500 text-ink-900 hover:bg-brand-400;
+  }
+  .btn-ghost {
+    @apply btn border border-white/10 bg-white/5 text-slate-100 hover:bg-white/10;
+  }
+  .label {
+    @apply text-[11px] font-semibold uppercase tracking-wide text-slate-400;
+  }
+  .kv {
+    @apply flex items-center justify-between gap-2 py-1 text-sm;
+  }
+}
+
+/* Markdown output */
+.prose-agri {
+  @apply text-[15px] leading-relaxed text-slate-100;
+}
+.prose-agri h2 {
+  @apply mb-1 mt-1 text-lg font-bold text-brand-200;
+}
+.prose-agri h3 {
+  @apply mb-1 mt-3 text-base font-bold text-brand-300;
+}
+.prose-agri p {
+  @apply my-1.5;
+}
+.prose-agri ul {
+  @apply my-1.5 list-disc space-y-1 pl-5;
+}
+.prose-agri ol {
+  @apply my-1.5 list-decimal space-y-1 pl-5;
+}
+.prose-agri strong {
+  @apply font-bold text-white;
+}
+.prose-agri code {
+  @apply rounded bg-black/40 px-1 py-0.5 font-mono text-[13px] text-brand-200;
+}
+.prose-agri hr {
+  @apply my-3 border-white/10;
+}
+.prose-agri em {
+  @apply text-slate-400;
+}
+.prose-agri a {
+  @apply text-brand-300 underline;
+}

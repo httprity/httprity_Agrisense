@@ -1,0 +1,28 @@
+{
+  "name": "httprity-agrisense",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AgriSense AI — an autonomous, weather-aware agricultural advisor that takes a smallholder farmer from an empty field to a costed, grounded season plan and keeps advising through harvest.",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "test": "tsx --test tests/financials.test.ts tests/scenario.test.ts tests/crops.test.ts"
+  },
+  "dependencies": {
+    "next": "14.2.15",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "20.14.0",
+    "@types/react": "18.3.3",
+    "@types/react-dom": "18.3.0",
+    "autoprefixer": "10.4.20",
+    "postcss": "8.4.47",
+    "tailwindcss": "3.4.14",
+    "tsx": "^4.19.1",
+    "typescript": "5.5.4"
+  }
+}
