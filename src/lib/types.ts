@@ -117,6 +117,13 @@ export interface CropRecord {
   commonPests: string[];
   commonDiseases: string[];
   notes?: string;
+  /** Judge-readable citations for the numeric fields (document, page, value). */
+  sources?: {
+    yield: string;
+    price: string;
+    fertilizer: string;
+    window?: string;
+  };
 }
 
 export interface CropRecommendation {
@@ -127,7 +134,7 @@ export interface CropRecommendation {
   reasons: string[];
   warnings: string[];
   roughProfitBdtPerAcre: number;
-  citations: string[];
+  citations: Citation[];
 }
 
 // ── Season plan ──────────────────────────────────────────────────────────────
@@ -155,6 +162,8 @@ export interface SeasonPlan {
   startDate: string;
   harvestDate: string;
   durationDays: number;
+  /** The crop's normal sowing window (e.g. "1 Nov – 10 Dec") for explainability. */
+  sowingWindow?: string;
   stages: PlanStage[];
 }
 
@@ -182,6 +191,11 @@ export interface FinancialProjection {
   withinBudget: boolean;
   budgetBdt?: number;
   assumptions: string[];
+  /** Sensitivity range shown beside the base case (only at baseline inputs). */
+  range?: {
+    conservative: { netProfitBdt: number; roiPct: number; label: string };
+    optimistic: { netProfitBdt: number; roiPct: number; label: string };
+  };
 }
 
 // ── Fertilizer & irrigation scheduler ────────────────────────────────────────
@@ -212,6 +226,7 @@ export interface FertilizerPlan {
   doses: FertilizerDose[];
   irrigation: IrrigationEvent[];
   totalFertilizerCostBdt: number;
+  citations?: Citation[];
 }
 
 // ── Pest & disease risk ──────────────────────────────────────────────────────
@@ -224,7 +239,7 @@ export interface PestRisk {
   prevention: string[];
   treatment: string[];
   estimatedTreatmentCostBdtPerAcre: number;
-  citations: string[];
+  citations: Citation[];
 }
 
 // ── Proactive weather-triggered advice ───────────────────────────────────────
@@ -286,11 +301,23 @@ export interface SupplierMatch {
 }
 
 // ── RAG ──────────────────────────────────────────────────────────────────────
+export interface Citation {
+  title: string;
+  source: string; // short label, e.g. "BARC FRG 2018"
+  publisher?: string;
+  year?: number;
+  url?: string;
+  snippet?: string;
+}
+
 export interface KbChunk {
   id: string;
   docId: string;
   title: string;
   source: string;
+  publisher?: string;
+  year?: number;
+  url?: string;
   text: string;
   tokens: number;
 }

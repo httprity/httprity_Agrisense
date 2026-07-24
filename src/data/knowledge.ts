@@ -8,6 +8,8 @@
 // crop / fertilizer / season / pest advice in what it retrieves here.
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { FRG_FERTILIZER, BBS_YIELDS, BBS_CALENDAR, PRICES, frgToProductsPerAcre, bbsYieldMaundPerAcre } from "./authoritative";
+
 export interface KbDoc {
   id: string;
   title: string;
@@ -15,12 +17,89 @@ export interface KbDoc {
   text: string;
 }
 
+const CROP_LABEL: Record<string, string> = {
+  "boro-rice": "Boro rice", "aman-rice": "T. Aman rice", "aus-rice": "Aus rice",
+  wheat: "Wheat", maize: "Maize", jute: "Jute", potato: "Potato",
+  lentil: "Lentil (Masur)", mustard: "Mustard", "mung-bean": "Mungbean", chili: "Chilli",
+};
+
+/** Fertilizer doc generated from the FRG-2024 records (with printed page numbers). */
+function buildFrgText(): string {
+  const rows = Object.entries(FRG_FERTILIZER)
+    .map(([id, r]) => {
+      const p = frgToProductsPerAcre(id);
+      return `${CROP_LABEL[id] ?? id} (FRG-2024 p.${r.page}, yield goal ${r.yieldGoalTHa} t/ha): N ${r.nKgHa}, P ${r.pKgHa}, K ${r.kKgHa}, S ${r.sKgHa} kg/ha at the medium/low soil-test boundary — equivalent to about Urea ${p.ureaKgPerAcre}, TSP ${p.tspKgPerAcre}, MoP ${p.mopKgPerAcre}, Gypsum ${p.gypsumKgPerAcre} kg per acre. Application: ${r.method}`;
+    })
+    .join(" ");
+  return (
+    `Nutrient recommendations below are from the official Fertilizer Recommendation Guide-2024 (BARC, published 30 October 2024), using the medium/low soil-test boundary appropriate for Bangladesh's intensively cropped soils; product conversion assumes Urea 46% N, TSP 20% P, MoP 49.8% K, Gypsum 18% S, and 1 ha = 2.47 acre. ` +
+    rows +
+    ` General FRG principles: P, K (at least half), S and Zn move slowly and go in as BASAL at final land preparation; N leaches and must be split; pulses inoculated with Rhizobium need NO nitrogen fertilizer (FRG-2024 pp.83–84). FRG-2024 also recommends Zn and B for many crops where soils test deficient — confirm with a local DAE soil test. Applying urea immediately before heavy rain can lose a large share of N to runoff and leaching — delay top-dressing until 2–3 days after heavy rain.`
+  );
+}
+
+/** Yield + price economics doc generated from BBS Table 2.1.1 and FPMU #465. */
+function buildEconomicsText(): string {
+  const yields = Object.entries(BBS_YIELDS)
+    .map(([id, r]) => `${CROP_LABEL[id] ?? id}: ${r.kgPerAcre} kg/acre (≈${bbsYieldMaundPerAcre(id)} maund/acre${id === "chili" ? ", dried-equivalent" : ""}) [BBS 2024, Table 2.1.1, p.${r.page}${r.note ? "; " + r.note : ""}]`)
+    .join(". ");
+  const prices = Object.entries(PRICES)
+    .map(([id, r]) => `${CROP_LABEL[id] ?? id}: ৳${r.bdtPerMaund}/maund (${r.official ? "OFFICIAL — " : "reference — "}${r.source})`)
+    .join(". ");
+  return (
+    `National average yields, 2023-24, from the BBS Yearbook of Agricultural Statistics 2024 (Table 2.1.1, printed pp.41–44; 1 maund = 37.32 kg): ${yields}. ` +
+    `Farmgate price references: ${prices}. ` +
+    `Profit = yield × price − total cost. ROI (%) = net profit ÷ total cost × 100. Break-even yield = total cost ÷ price; break-even price = total cost ÷ expected yield. Benefit-cost ratios for Bangladesh smallholder field crops typically fall between about 1.4 and 2.0 (ROI ≈ 40–100%); treat higher projections with caution and always compare the break-even price to the realistic farmgate price before committing.`
+  );
+}
+
+/** Crop calendar doc generated from BBS §1.8 (printed pp.24–25). */
+function buildCalendarText(): string {
+  const rows = Object.entries(BBS_CALENDAR)
+    .map(([id, w]) => `${CROP_LABEL[id] ?? id}: ${w.label} [BBS 2024, §1.8 Crop Calendar, p.${w.page}]`)
+    .join(". ");
+  return (
+    `Official sowing/transplanting windows from the BBS Yearbook of Agricultural Statistics 2024, §1.8 Crop Calendar of Bangladesh (printed pp.24–25): ${rows}. ` +
+    `Bangladesh's three cropping seasons: Kharif-1 (Aus/pre-monsoon, roughly March–June, hot with rising rain), Kharif-2 (Aman/monsoon, roughly late June–November, warm and wet, dominated by rain-fed transplanted Aman), and Rabi (winter/dry, roughly mid-October–March, cool and dry — the main season for irrigated Boro, wheat, maize, potato, lentil and mustard, all dependent on irrigation because Rabi rainfall is low). Matching the crop to its official window is the first hard constraint: sowing inside the window uses the live weather forecast; a window months away is planned on seasonal climate norms.`
+  );
+}
+
+// Provenance for each document: publisher, publication year and a public URL.
+// The text above is paraphrased/compiled from these publicly available sources.
+export const DOC_META: Record<string, { publisher: string; year: number; url?: string }> = {
+  "seasons-bangladesh": {
+    publisher: "Bangladesh Bureau of Statistics — Yearbook of Agricultural Statistics 2024, §1.8 Crop Calendar (pp.24–25)",
+    year: 2024,
+    url: "https://objectstorage.ap-dcc-gazipur-1.oraclecloud15.com/n/axvjbnqprylg/b/V2Ministry/o/office-bbs/2024/12/58f325576f9a47cc91e7d227e336e40f.pdf",
+  },
+  "soil-suitability": { publisher: "Soil Resource Development Institute (SRDI)", year: 2022, url: "http://srdi.gov.bd" },
+  "fertilizer-guide": {
+    publisher: "Bangladesh Agricultural Research Council (BARC) — Fertilizer Recommendation Guide-2024",
+    year: 2024,
+    url: "http://apps.barc.gov.bd/fertilizer_recommendation/FRG%20English%2030.10.2024.pdf",
+  },
+  "rice-production": { publisher: "Bangladesh Rice Research Institute (BRRI)", year: 2020, url: "http://brri.gov.bd" },
+  "wheat-maize": { publisher: "Bangladesh Wheat & Maize Research Institute (BWMRI)", year: 2021, url: "http://bwmri.gov.bd" },
+  "potato-guide": { publisher: "BARI Tuber Crops Research Centre (TCRC)", year: 2021, url: "http://bari.gov.bd" },
+  "pulses-oilseeds": { publisher: "BARI Pulse & Oilseed Research Centres", year: 2021, url: "http://bari.gov.bd" },
+  "irrigation-water": { publisher: "FAO — Crop Water Requirements (Irrigation & Drainage 56)", year: 2012, url: "https://www.fao.org/land-water" },
+  "ipm-guide": { publisher: "DAE Integrated Pest Management Programme", year: 2020, url: "http://dae.gov.bd" },
+  "cost-yield-economics": {
+    publisher: "BBS Yearbook of Agricultural Statistics 2024 (Table 2.1.1, pp.41–44) & FPMU Fortnightly Foodgrain Outlook #465, 25 Jun 2026 (prices via DAM)",
+    year: 2026,
+    url: "https://objectstorage.ap-dcc-gazipur-1.oraclecloud15.com/n/axvjbnqprylg/b/V2Ministry/o/office-fpmu-mofood/2026/6/73c50651-e12f-4b21-b0b3-57dc2ba5b04f.pdf",
+  },
+  "crop-suitability": { publisher: "AgriSense synthesis of DAE/BARI guidance", year: 2024 },
+  "postharvest-marketing": { publisher: "FAO & Dept. of Agricultural Marketing (DAM)", year: 2015, url: "https://www.fao.org" },
+};
+
 export const KB_DOCS: KbDoc[] = [
   {
     id: "seasons-bangladesh",
-    title: "Cropping seasons of Bangladesh",
-    source: "DAE Crop Calendar; BARI",
-    text: `Bangladesh has three main cropping seasons. Kharif-1 (Aus / pre-monsoon), roughly March to June, is hot with rising rainfall; suited to Aus rice, jute, and short-duration pulses like mung bean. Kharif-2 (Aman / monsoon), roughly June/July to November, is warm and wet and dominated by rain-fed transplanted Aman rice. Rabi (winter / dry season), roughly November to March, is cool and dry with little rain; it is the main season for irrigated Boro rice, wheat, maize, potato, lentil, mustard, onion and vegetables. Because Rabi rainfall is low, Rabi crops depend on irrigation. Matching the crop to the season is the first hard constraint: planting a Rabi crop in the monsoon, or a monsoon rice in the dry season, will fail regardless of other inputs.`,
+    title: "Cropping seasons and official crop calendar of Bangladesh",
+    source: "BBS Yearbook of Agricultural Statistics 2024, §1.8 Crop Calendar",
+    // GENERATED from the same BBS calendar records the season planner uses.
+    text: buildCalendarText(),
   },
   {
     id: "soil-suitability",
@@ -30,9 +109,12 @@ export const KB_DOCS: KbDoc[] = [
   },
   {
     id: "fertilizer-guide",
-    title: "Fertilizer recommendation and split application",
-    source: "BARI Fertilizer Recommendation Guide (FRG) 2018",
-    text: `Balanced fertilization uses Nitrogen (Urea), Phosphorus (TSP), Potassium (MOP) and Sulphur (Gypsum). Phosphorus, potassium (half) and sulphur move slowly in soil and should be applied as a BASAL dose at land preparation so they are present at rooting. Nitrogen leaches easily and must be SPLIT into 2–3 top-dressings during vegetative growth to match crop demand and cut losses. Typical per-acre urea for transplanted Boro rice is about 100–120 kg, applied in three splits (early tillering, active tillering, and panicle initiation). Aman rice needs less nitrogen than Boro. Potato and maize are heavy feeders needing high NPK. Pulses (lentil, mung) fix their own nitrogen and need little urea but respond to phosphorus. Mustard is sulphur-responsive, so gypsum matters. Applying nitrogen immediately before heavy rain can lose up to ~30% to runoff and leaching — delay urea until 2–3 days after heavy rain.`,
+    title: "Fertilizer recommendation and split application (FRG-2024)",
+    source: "BARC Fertilizer Recommendation Guide-2024",
+    // GENERATED from the same authoritative records the fertilizer engine uses
+    // (src/data/authoritative.ts) — change a value there and this text, the
+    // retrieval index and the computed plan all change together.
+    text: buildFrgText(),
   },
   {
     id: "rice-production",
@@ -72,9 +154,10 @@ export const KB_DOCS: KbDoc[] = [
   },
   {
     id: "cost-yield-economics",
-    title: "Cost, yield and farm economics",
-    source: "DAM farmgate prices; BBS Cost of Production",
-    text: `Profit = gross revenue − total cost. Gross revenue = expected yield (maund) × farmgate price (BDT/maund). Total cost sums seed, fertilizer, labour, irrigation, pesticide, land preparation and miscellaneous. ROI (%) = net profit ÷ total cost × 100. Break-even yield = total cost ÷ price: the minimum harvest that avoids a loss. Break-even price = total cost ÷ expected yield: the lowest selling price that avoids a loss. High-value crops (chili, potato, jute) have higher revenue but higher cost and risk; pulses and oilseeds are low-cost, lower-revenue, lower-risk. Selling at the season's price floor (everyone harvesting at once) is a common avoidable loss — staggering sale or light storage of non-perishables can lift the average price. Always compare a crop's break-even price to the realistic farmgate price before committing.`,
+    title: "Official yields, prices and farm economics (BBS 2024 / FPMU 2026)",
+    source: "BBS Yearbook 2024 Table 2.1.1; FPMU Fortnightly Foodgrain Outlook #465 (via DAM)",
+    // GENERATED from the same yield/price records the financial engine uses.
+    text: buildEconomicsText(),
   },
   {
     id: "crop-suitability",

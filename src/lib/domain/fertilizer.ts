@@ -5,69 +5,18 @@ import type {
   IrrigationEvent,
   WeatherReport,
 } from "@/lib/types";
+import { FERT_SPLITS, phenologyType } from "./phenology";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Fertilizer & irrigation scheduler (Tier 1).
-// Splits the crop's nutrient requirement across growth stages, prices each dose,
-// suggests an organic alternative, and shifts nitrogen timing around forecast
-// heavy rain to cut runoff/leaching loss.
+// Splits the crop's nutrient requirement across CROP-SPECIFIC growth stages
+// (see phenology.ts — pulses get a single starter dose, not three urea
+// top-dressings), prices each dose, suggests an organic alternative, and shifts
+// nitrogen timing around forecast heavy rain to cut runoff/leaching loss.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Approximate Bangladesh retail prices (BDT/kg).
 const PRICE = { urea: 27, tsp: 27, mop: 20, gypsum: 15 };
-
-interface Split {
-  stage: string;
-  fraction: number; // of duration
-  urea: number; // fraction of total urea
-  tsp: number;
-  mop: number;
-  gypsum: number;
-  reasoning: string;
-}
-
-const SPLITS: Split[] = [
-  {
-    stage: "Basal (at sowing/transplant)",
-    fraction: 0,
-    urea: 0,
-    tsp: 1,
-    mop: 0.5,
-    gypsum: 1,
-    reasoning:
-      "Phosphorus (TSP), sulphur (Gypsum) and half the potash (MOP) go in at land prep — these move slowly in soil and must be present at rooting.",
-  },
-  {
-    stage: "1st top-dress (early vegetative)",
-    fraction: 0.18,
-    urea: 0.4,
-    tsp: 0,
-    mop: 0,
-    gypsum: 0,
-    reasoning:
-      "First nitrogen split drives early tillering/vegetative growth when the crop starts taking up N fast.",
-  },
-  {
-    stage: "2nd top-dress (active vegetative)",
-    fraction: 0.36,
-    urea: 0.35,
-    tsp: 0,
-    mop: 0.5,
-    gypsum: 0,
-    reasoning:
-      "Second nitrogen split plus remaining potash support canopy build-up and stem strength.",
-  },
-  {
-    stage: "3rd top-dress (pre-reproductive)",
-    fraction: 0.55,
-    urea: 0.25,
-    tsp: 0,
-    mop: 0,
-    gypsum: 0,
-    reasoning:
-      "Final nitrogen split feeds the yield-forming stage (panicle/flower/tuber). Split dosing cuts leaching loss vs a single heavy dose.",
-  },
-];
 
 const ORGANIC: Record<string, string> = {
   urea: "Well-rotted cow dung / poultry manure or mustard oil-cake for slow-release N",
@@ -85,8 +34,9 @@ export function generateFertilizerPlan(
   const area = Math.max(0.01, areaAcres);
   const f = crop.fertilizer;
   const doses: FertilizerDose[] = [];
+  const splits = FERT_SPLITS[phenologyType(crop)];
 
-  for (const s of SPLITS) {
+  for (const s of splits) {
     const das = Math.round(s.fraction * crop.durationDays);
     const targetDate = addDays(startDate, das);
     const parts = [
@@ -139,12 +89,21 @@ function buildIrrigation(
   startDate: Date,
   weather?: WeatherReport,
 ): IrrigationEvent[] {
-  const stages: { stage: string; fraction: number; depthMm: number; reasoning: string }[] = [
-    { stage: "Establishment (CRI)", fraction: 0.1, depthMm: 50, reasoning: "Critical root-initiation moisture." },
-    { stage: "Active vegetative", fraction: 0.3, depthMm: 50, reasoning: "Sustains tillering/canopy growth." },
-    { stage: "Reproductive (peak demand)", fraction: 0.6, depthMm: 60, reasoning: "Flowering/grain-fill is the most drought-sensitive stage." },
-    { stage: "Grain/tuber fill", fraction: 0.78, depthMm: 50, reasoning: "Fills the yield, then taper off." },
+  const all = [
+    { stage: "Establishment", fraction: 0.1, depthMm: 50, reasoning: "Critical root-initiation moisture.", need: "medium" },
+    { stage: "Active vegetative", fraction: 0.3, depthMm: 50, reasoning: "Sustains tillering/canopy growth.", need: "high" },
+    { stage: "Reproductive (peak demand)", fraction: 0.6, depthMm: 60, reasoning: "Flowering/grain-fill is the most drought-sensitive stage.", need: "low" },
+    { stage: "Grain/tuber fill", fraction: 0.78, depthMm: 50, reasoning: "Fills the yield, then taper off.", need: "medium" },
   ];
+  // Fewer irrigation events for low-water crops; the reproductive event is always
+  // kept because it's the most drought-sensitive stage.
+  const keep =
+    crop.waterNeed === "high"
+      ? ["low", "medium", "high"]
+      : crop.waterNeed === "medium"
+        ? ["low", "medium"]
+        : ["low"];
+  const stages = all.filter((s) => keep.includes(s.need));
   return stages.map((s) => {
       const das = Math.round(s.fraction * crop.durationDays);
       const targetDate = addDays(startDate, das);
@@ -170,8 +129,9 @@ function buildIrrigation(
 }
 
 function addDays(d: Date, days: number): Date {
+  // UTC arithmetic (see seasonPlanner) — avoids the Dhaka off-by-one on ISO dates.
   const r = new Date(d);
-  r.setDate(r.getDate() + days);
+  r.setUTCDate(r.getUTCDate() + days);
   return r;
 }
 function iso(d: Date): string {

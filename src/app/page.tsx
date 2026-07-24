@@ -18,12 +18,51 @@ const INTAKE: { key: keyof FarmProfile; label: string }[] = [
   { key: "targetSeason", label: "Season" },
 ];
 
-const SUGGESTIONS = [
-  "I have 2 acres of loamy soil in Bogura, moderate irrigation, ৳40,000 budget, for the Rabi season. What should I plant?",
-  "Make the full season plan and costs for the top crop.",
-  "What if rainfall drops 30%?",
-  "Compare urea suppliers for my farm.",
-];
+type Lang = "en" | "bn";
+
+const STRINGS: Record<Lang, {
+  welcome: string;
+  suggestions: string[];
+  placeholder: string;
+  send: string;
+  profile: string;
+  working: string;
+  newFarm: string;
+  intake: Record<string, string>;
+}> = {
+  en: {
+    welcome:
+      "👋 Namaskar! I'm your AgriSense advisor. Tell me about your farm — where it is, its size, soil, water, budget and the season — and I'll build a grounded, costed season plan. You can start with a suggestion below.",
+    suggestions: [
+      "I have 2 acres of clay-loam soil in Rangpur, rainfed, ৳65,000 budget, for the Aman monsoon season. What should I plant?",
+      "I have 2 acres of loamy soil in Bogura, moderate irrigation, ৳70,000 budget, for the Rabi season. What should I plant?",
+      "What if rainfall drops 30%?",
+      "Compare urea suppliers for my farm.",
+    ],
+    placeholder: "Describe your farm or ask a question…",
+    send: "Send",
+    profile: "Farm profile",
+    working: "Working…",
+    newFarm: "+ New farm",
+    intake: { location: "Location", farmSizeAcres: "Farm size", soilType: "Soil", waterAvailability: "Water", budgetBDT: "Budget", targetSeason: "Season" },
+  },
+  bn: {
+    welcome:
+      "👋 নমস্কার! আমি আপনার AgriSense পরামর্শক। আপনার খামারের কথা বলুন — কোথায়, কত জমি, মাটির ধরন, পানি, বাজেট আর মৌসুম — আমি খরচসহ একটি আবহাওয়া-সচেতন মৌসুম পরিকল্পনা তৈরি করব। নিচের যেকোনো উদাহরণ দিয়ে শুরু করতে পারেন।",
+    suggestions: [
+      "রংপুরে আমার ২ একর এঁটেল-দোআঁশ মাটি, বৃষ্টিনির্ভর, ৬৫,০০০ টাকা বাজেট, আমন মৌসুমের জন্য। কী ফসল লাগাবো?",
+      "বগুড়ায় আমার ২ একর দোআঁশ মাটি, মাঝারি সেচ, ৭০,০০০ টাকা বাজেট, রবি মৌসুমের জন্য। কী ফসল লাগাবো?",
+      "বৃষ্টি ৩০% কমলে কী হবে?",
+      "আমার জন্য ইউরিয়া সরবরাহকারীদের তুলনা করুন।",
+    ],
+    placeholder: "আপনার খামারের কথা লিখুন বা প্রশ্ন করুন…",
+    send: "পাঠান",
+    profile: "খামারের তথ্য",
+    working: "কাজ চলছে…",
+    newFarm: "+ নতুন খামার",
+    intake: { location: "অবস্থান", farmSizeAcres: "জমি", soilType: "মাটি", waterAvailability: "পানি", budgetBDT: "বাজেট", targetSeason: "মৌসুম" },
+  },
+};
 
 export default function Home() {
   const [farmId, setFarmId] = useState<string | null>(null);
@@ -37,10 +76,19 @@ export default function Home() {
   const [tab, setTab] = useState<Tab>("dashboard");
   const [health, setHealth] = useState<any>(null);
   const [liveStatus, setLiveStatus] = useState<string>("");
+  const [lang, setLang] = useState<Lang>("en");
   const scrollRef = useRef<HTMLDivElement>(null);
+  const t = STRINGS[lang];
+
+  const changeLang = (l: Lang) => {
+    setLang(l);
+    localStorage.setItem("agrisense_lang", l);
+  };
 
   // ── Session bootstrap (cross-session memory) ──
   useEffect(() => {
+    const savedLang = localStorage.getItem("agrisense_lang");
+    if (savedLang === "bn" || savedLang === "en") setLang(savedLang);
     (async () => {
       let id = localStorage.getItem("agrisense_farmId");
       if (!id) {
@@ -75,7 +123,7 @@ export default function Home() {
       const res = await fetch("/api/agent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ farmId, message: text }),
+        body: JSON.stringify({ farmId, message: text, lang }),
       });
       if (!res.body) throw new Error("No response stream");
       const reader = res.body.getReader();
@@ -163,7 +211,11 @@ export default function Home() {
               {health.vision?.available && <span className="chip" title="Vision">🔬 vision</span>}
             </>
           )}
-          <button onClick={newFarm} className="btn-ghost !py-1.5 !text-xs">+ New farm</button>
+          <div className="flex items-center overflow-hidden rounded-lg border border-white/10 text-xs" title="Language / ভাষা">
+            <button onClick={() => changeLang("en")} className={`px-2 py-1.5 font-semibold ${lang === "en" ? "bg-brand-500/20 text-brand-200" : "text-slate-400 hover:bg-white/5"}`}>EN</button>
+            <button onClick={() => changeLang("bn")} className={`px-2 py-1.5 font-semibold ${lang === "bn" ? "bg-brand-500/20 text-brand-200" : "text-slate-400 hover:bg-white/5"}`}>বাংলা</button>
+          </div>
+          <button onClick={newFarm} className="btn-ghost !py-1.5 !text-xs">{t.newFarm}</button>
         </div>
       </header>
 
@@ -174,7 +226,7 @@ export default function Home() {
           {/* intake progress */}
           <div className="border-b border-white/10 px-3 py-2">
             <div className="mb-1 flex items-center justify-between">
-              <span className="label">Farm profile</span>
+              <span className="label">{t.profile}</span>
               <span className="text-[11px] text-slate-400">
                 {INTAKE.filter((i) => has(i.key)).length}/6
               </span>
@@ -185,7 +237,7 @@ export default function Home() {
                   key={i.key as string}
                   className={`chip !py-0.5 !text-[10px] ${has(i.key) ? "border-brand-500/40 text-brand-300" : "text-slate-500"}`}
                 >
-                  {has(i.key) ? "✓" : "○"} {i.label}
+                  {has(i.key) ? "✓" : "○"} {t.intake[i.key as string] || i.label}
                 </span>
               ))}
             </div>
@@ -195,9 +247,7 @@ export default function Home() {
           <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto p-3">
             {messages.length === 0 && (
               <div className="rounded-xl border border-white/10 bg-white/5 p-3 text-sm text-slate-300">
-                👋 Namaskar! I&apos;m your AgriSense advisor. Tell me about your farm — where it is, its size, soil,
-                water, budget and the season — and I&apos;ll build a grounded, costed season plan. You can start with a
-                suggestion below.
+                {t.welcome}
               </div>
             )}
             {messages.map((m, i) => (
@@ -216,7 +266,7 @@ export default function Home() {
             {busy && (
               <div className="flex items-center gap-2 text-sm text-brand-300">
                 <span className="h-2 w-2 animate-pulse-soft rounded-full bg-brand-400" />
-                {liveStatus || "Working…"}
+                {liveStatus || t.working}
               </div>
             )}
           </div>
@@ -225,7 +275,7 @@ export default function Home() {
           <div className="border-t border-white/10 p-2.5">
             {messages.length === 0 && (
               <div className="mb-2 flex flex-wrap gap-1">
-                {SUGGESTIONS.map((s, i) => (
+                {t.suggestions.map((s, i) => (
                   <button
                     key={i}
                     onClick={() => send(s)}
@@ -248,11 +298,11 @@ export default function Home() {
                   }
                 }}
                 rows={2}
-                placeholder="Describe your farm or ask a question…"
+                placeholder={t.placeholder}
                 className="flex-1 resize-none rounded-xl border border-white/10 bg-ink-900/60 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-brand-500/50 focus:outline-none"
               />
               <button onClick={() => send(input)} disabled={busy || !input.trim()} className="btn-primary h-[42px]">
-                Send
+                {t.send}
               </button>
             </div>
           </div>

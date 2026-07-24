@@ -7,13 +7,14 @@ export const dynamic = "force-dynamic";
 // POST /api/agent  { farmId, message }
 // Streams newline-delimited JSON events: trace steps, artifacts, profile, answer.
 export async function POST(req: Request) {
-  const { farmId, message } = await req.json().catch(() => ({}));
+  const { farmId, message, lang } = await req.json().catch(() => ({}));
   if (!farmId || typeof message !== "string") {
     return new Response(JSON.stringify({ error: "farmId and message are required" }), {
       status: 400,
       headers: { "Content-Type": "application/json" },
     });
   }
+  const language = lang === "bn" ? "bn" : "en";
 
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
@@ -26,7 +27,7 @@ export async function POST(req: Request) {
         }
       };
       try {
-        await runAgent({ farmId, message }, emit);
+        await runAgent({ farmId, message, lang: language }, emit);
       } catch (err: any) {
         emit({ type: "error", message: err?.message || String(err) });
         emit({ type: "done" });

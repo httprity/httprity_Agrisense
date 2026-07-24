@@ -14,6 +14,11 @@ next-env.d.ts
 # runtime data (persistent farm memory + generated KB vector index)
 /.data/
 
+# source PDFs for the knowledge base (large; cited by URL in-app — keep the
+# extraction log EXTRACTED-DATA.md tracked, and keep the PDFs locally for the
+# demo so judges can open the actual documents)
+/kb-sources/*.pdf
+
 # environment — NEVER commit your real API key
 .env.local
 .env*.local

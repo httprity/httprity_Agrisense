@@ -347,15 +347,11 @@ export function computePestRisks(crop: CropRecord, weather?: WeatherReport): Pes
       prevention: info.prevention,
       treatment: info.treatment,
       estimatedTreatmentCostBdtPerAcre: info.costPerAcre,
-      citations: [`kb:pest-${slug(n)}`, `kb:${crop.id}`, "kb:ipm-guide"],
+      citations: [], // real retrieved citations are attached by the assess_pest_risk tool
     };
   });
 
   const order = { high: 0, medium: 1, low: 2 };
   risks.sort((a, b) => order[a.riskLevel] - order[b.riskLevel]);
   return risks;
-}
-
-function slug(s: string): string {
-  return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
 }

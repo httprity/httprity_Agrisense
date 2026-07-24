@@ -36,7 +36,7 @@ export function geminiModel(): string {
   return process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
 }
 export function geminiEmbedModel(): string {
-  return process.env.GEMINI_EMBED_MODEL?.trim() || "text-embedding-004";
+  return process.env.GEMINI_EMBED_MODEL?.trim() || "gemini-embedding-001";
 }
 
 async function postJson(url: string, body: unknown, timeoutMs = 45000): Promise<any> {

@@ -4,8 +4,9 @@ import type { FarmProfile } from "@/lib/types";
 import { REQUIRED_INTAKE_FIELDS } from "@/lib/types";
 import { CROPS, findCrop } from "@/data/crops";
 import { geocode, getForecast } from "@/lib/weather/openMeteo";
-import { retrieve } from "@/lib/rag/retriever";
+import { retrieve, retrieveCitations } from "@/lib/rag/retriever";
 import { recommendCrops } from "@/lib/domain/cropRecommender";
+import { nextSowingDate, toUtcDateOnly, windowLabel } from "@/lib/domain/season";
 import { generateSeasonPlan } from "@/lib/domain/seasonPlanner";
 import { computeFinancials } from "@/lib/domain/financials";
 import { generateFertilizerPlan } from "@/lib/domain/fertilizer";
@@ -14,7 +15,7 @@ import { simulateScenario } from "@/lib/domain/scenario";
 import { getMarketIntel } from "@/lib/domain/market";
 import { matchSuppliers } from "@/lib/domain/suppliers";
 import { runCheckout } from "@/lib/bdapps/client";
-import { upsertFarm, saveArtifacts } from "@/lib/memory/store";
+import { upsertFarm } from "@/lib/memory/store";
 
 const CROP_IDS = CROPS.map((c) => c.id);
 
@@ -26,13 +27,17 @@ function areaOf(ctx: AgentContext): number {
   return ctx.profile.farmSizeAcres ?? 1;
 }
 
-/** Default season start: today, but nudged to a sensible sowing month per season. */
-function defaultStart(ctx: AgentContext, explicit?: string): Date {
+/**
+ * Season start = the farmer's explicit date if given, otherwise the crop's real
+ * next sowing window (NOT today). This is what keeps a Rabi plan in Nov–Feb
+ * instead of sowing in July.
+ */
+function defaultStart(ctx: AgentContext, cropId: string, explicit?: string): Date {
   if (explicit) {
     const d = new Date(explicit);
-    if (!isNaN(d.getTime())) return d;
+    if (!isNaN(d.getTime())) return toUtcDateOnly(d);
   }
-  return new Date();
+  return nextSowingDate(cropId, ctx.profile.targetSeason);
 }
 
 function resolveCropId(ctx: AgentContext, cropId?: string): string | undefined {
@@ -112,7 +117,7 @@ export const TOOLS: ToolDef[] = [
       type: "object",
       properties: {
         cropId: { type: "string", enum: CROP_IDS, description: "Chosen crop id" },
-        startDate: { type: "string", description: "Sowing/land-prep start date YYYY-MM-DD (default: today)" },
+        startDate: { type: "string", description: "Sowing date YYYY-MM-DD. OMIT this unless the farmer explicitly gave a specific sowing date — when omitted the system uses the crop's correct next sowing window for the season (do NOT pass today's date)." },
       },
     },
   },
@@ -136,7 +141,7 @@ export const TOOLS: ToolDef[] = [
       type: "object",
       properties: {
         cropId: { type: "string", enum: CROP_IDS, description: "Crop id" },
-        startDate: { type: "string", description: "Sowing start date YYYY-MM-DD (default: today)" },
+        startDate: { type: "string", description: "Sowing date YYYY-MM-DD. OMIT unless the farmer explicitly gave a sowing date — when omitted the system uses the crop's correct sowing window (do NOT pass today's date)." },
       },
     },
   },
@@ -277,6 +282,9 @@ export async function executeTool(
         mode,
         passages: hits.map((h) => ({
           source: h.chunk.source,
+          publisher: h.chunk.publisher,
+          year: h.chunk.year,
+          url: h.chunk.url,
           title: h.chunk.title,
           text: h.chunk.text,
           score: Math.round(h.score * 100) / 100,
@@ -288,7 +296,19 @@ export async function executeTool(
 
     case "recommend_crops": {
       const recs = recommendCrops(ctx.profile, { weather: ctx.weather, limit: 4 });
+      // Attach REAL retrieved citations (replaces the previously invented kb: ids).
+      const cites = await retrieveCitations(
+        `${ctx.profile.targetSeason ?? ""} ${ctx.profile.soilType ?? ""} crop selection suitability`,
+        3,
+      );
+      recs.forEach((r) => (r.citations = cites));
       ctx.recommendations = recs;
+      // One authoritative selected crop: keep an explicit farmer choice if it's
+      // still a valid candidate, otherwise the deterministic top of the ranking.
+      if (!ctx.chosenCropId || !recs.some((r) => r.crop.id === ctx.chosenCropId)) {
+        ctx.chosenCropId = recs[0].crop.id;
+      }
+      pushArtifact(ctx, "selectedCropId", ctx.chosenCropId);
       pushArtifact(ctx, "recommendations", recs);
       return recs.map((r) => ({
         cropId: r.crop.id,
@@ -307,7 +327,9 @@ export async function executeTool(
       const crop = cropId ? findCrop(cropId) : undefined;
       if (!crop) return { error: "Unknown crop. Provide a valid cropId or recommend crops first." };
       ctx.chosenCropId = crop.id;
-      const plan = generateSeasonPlan(crop, defaultStart(ctx, args.startDate as string), ctx.weather);
+      pushArtifact(ctx, "selectedCropId", crop.id);
+      const plan = generateSeasonPlan(crop, defaultStart(ctx, crop.id, args.startDate as string), ctx.weather);
+      plan.sowingWindow = windowLabel(crop.id, ctx.profile.targetSeason);
       ctx.seasonPlan = plan;
       pushArtifact(ctx, "seasonPlan", plan);
       return plan;
@@ -331,9 +353,19 @@ export async function executeTool(
       const plan = generateFertilizerPlan(
         crop,
         areaOf(ctx),
-        defaultStart(ctx, args.startDate as string),
+        defaultStart(ctx, crop.id, args.startDate as string),
         ctx.weather,
       );
+      plan.citations = await retrieveCitations(`fertilizer recommendation split dose ${crop.name}`, 2);
+      if (crop.sources?.fertilizer) {
+        plan.citations.unshift({
+          title: `Nutrient basis for ${crop.name}`,
+          source: crop.sources.fertilizer,
+          publisher: "Bangladesh Agricultural Research Council (BARC)",
+          year: 2024,
+          url: "http://apps.barc.gov.bd/fertilizer_recommendation/FRG%20English%2030.10.2024.pdf",
+        });
+      }
       ctx.fertilizer = plan;
       pushArtifact(ctx, "fertilizer", plan);
       return plan;
@@ -344,6 +376,8 @@ export async function executeTool(
       const crop = cropId ? findCrop(cropId) : undefined;
       if (!crop) return { error: "Unknown crop. Provide a valid cropId." };
       const risks = computePestRisks(crop, ctx.weather);
+      const pestCites = await retrieveCitations(`${crop.name} pest disease integrated pest management`, 2);
+      risks.forEach((r) => (r.citations = pestCites));
       ctx.pests = risks;
       pushArtifact(ctx, "pests", risks);
       return risks;
@@ -404,8 +438,8 @@ export async function executeTool(
 function pushArtifact(ctx: AgentContext, key: string, value: unknown) {
   ctx.artifacts[key] = value;
   ctx.emit({ type: "artifact", key, value });
-  // fire-and-forget persistence so the farm remembers its latest artifacts
-  saveArtifacts(ctx.farmId, { [key]: value }).catch(() => {});
+  // NOTE: persistence happens ONCE at the end of the run (see orchestrator),
+  // awaited and behind a mutex, so parallel tool calls can't clobber artifacts.
 }
 
 function numOrU(v: unknown): number | undefined {

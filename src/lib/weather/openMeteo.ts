@@ -73,7 +73,7 @@ export async function getForecast(
     latitude: String(location.latitude),
     longitude: String(location.longitude),
     daily:
-      "temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,windspeed_10m_max,relative_humidity_2m_mean",
+      "temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,relative_humidity_2m_mean",
     current: "temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m",
     timezone: "auto",
     forecast_days: String(days),
@@ -87,7 +87,7 @@ export async function getForecast(
     tMinC: round1(d.temperature_2m_min[i]),
     rainMm: round1(d.precipitation_sum[i] ?? 0),
     rainProbPct: Math.round(d.precipitation_probability_max?.[i] ?? 0),
-    windKmh: round1(d.windspeed_10m_max?.[i] ?? 0),
+    windKmh: round1((d.wind_speed_10m_max ?? d.windspeed_10m_max)?.[i] ?? 0),
     humidityPct: Math.round(d.relative_humidity_2m_mean?.[i] ?? 0),
   }));
 

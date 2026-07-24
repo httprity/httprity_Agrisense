@@ -26,6 +26,32 @@ export function computeFinancials(
   areaAcres: number,
   opts: FinancialOptions = {},
 ): FinancialProjection {
+  const result = computeCore(crop, areaAcres, opts);
+  // At baseline inputs, attach a conservative/base/optimistic sensitivity range
+  // (yield −20%/price −15% vs yield +10%/price +5%) so the projection is
+  // presented as a band, not a single point estimate.
+  const isBaseline =
+    (opts.yieldFactor ?? 1) === 1 &&
+    (opts.priceFactor ?? 1) === 1 &&
+    (opts.costFactor ?? 1) === 1 &&
+    opts.yieldMaundPerAcreOverride == null &&
+    opts.priceBdtPerMaundOverride == null;
+  if (isBaseline) {
+    const cons = computeCore(crop, areaAcres, { ...opts, yieldFactor: 0.8, priceFactor: 0.85 });
+    const opt = computeCore(crop, areaAcres, { ...opts, yieldFactor: 1.1, priceFactor: 1.05 });
+    result.range = {
+      conservative: { netProfitBdt: cons.netProfitBdt, roiPct: cons.roiPct, label: "yield −20%, price −15%" },
+      optimistic: { netProfitBdt: opt.netProfitBdt, roiPct: opt.roiPct, label: "yield +10%, price +5%" },
+    };
+  }
+  return result;
+}
+
+function computeCore(
+  crop: CropRecord,
+  areaAcres: number,
+  opts: FinancialOptions = {},
+): FinancialProjection {
   const area = Math.max(0.01, areaAcres);
   const costFactor = opts.costFactor ?? 1;
   const yieldFactor = opts.yieldFactor ?? 1;
@@ -84,9 +110,15 @@ export function computeFinancials(
     withinBudget,
     budgetBdt: opts.budgetBdt,
     assumptions: [
-      `Yield assumed at ${round1(yieldPerAcre)} maund/acre (1 maund = 37.32 kg).`,
-      `Farmgate price assumed at ৳${price.toLocaleString()}/maund.`,
-      `Costs are per-acre baselines from Bangladesh extension references, scaled to ${round2(
+      `Yield assumed at ${round1(yieldPerAcre)} maund/acre (1 maund = 37.32 kg).` +
+        (crop.sources?.yield && opts.yieldMaundPerAcreOverride == null && yieldFactor === 1
+          ? ` Source: ${crop.sources.yield}.`
+          : ""),
+      `Farmgate price assumed at ৳${price.toLocaleString()}/maund.` +
+        (crop.sources?.price && opts.priceBdtPerMaundOverride == null && priceFactor === 1
+          ? ` Source: ${crop.sources.price}.`
+          : ""),
+      `Costs are per-acre production-cost estimates calibrated to Bangladesh BCR ranges, scaled to ${round2(
         area,
       )} acre${area === 1 ? "" : "s"}.`,
       costFactor !== 1

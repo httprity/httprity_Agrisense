@@ -91,7 +91,7 @@ Browser (React)  ──►  /api/agent (NDJSON stream)  ──►  Agent Orchest
 ```
 
 - **LLM:** **provider-agnostic** — OpenAI **`gpt-4o`** or Google **Gemini `gemini-2.5-flash`**, auto-detected from whichever key is set, via direct REST (native function-calling). No SDK — no version surprises. A single neutral message/tool format (`lib/llm/shared.ts`) is translated per provider by adapters.
-- **Embeddings:** OpenAI **`text-embedding-3-small`** or Gemini **`text-embedding-004`** power semantic RAG; the vector index is cached to `.data/kb-index.json`.
+- **Embeddings:** OpenAI **`text-embedding-3-small`** or Gemini **`gemini-embedding-001`** power semantic RAG; the vector index is cached to `.data/kb-index.json`.
 - **Vision:** leaf-image disease detection uses the active provider's vision model (`gpt-4o` / `gemini-2.5-flash`).
 - **Resilience:** the Gemini tool-response role auto-negotiates (`function`/`user`); on any LLM failure the deterministic engine takes over so the numbers still compute.
 
@@ -120,10 +120,11 @@ Browser (React)  ──►  /api/agent (NDJSON stream)  ──►  Agent Orchest
 
 ### Tier 2 — Ambitious ✅ implemented
 - **Plant disease detection from leaf images** — upload a photo → the vision model classifies the disease, and the result is **grounded against the KB via RAG** for cited treatment (`vision/diagnose`, **🔬 Leaf Scan** tab).
+- **Bengali interaction (low-literacy accessibility)** — an EN / বাংলা toggle; in Bengali mode the agent replies entirely in Bangla (with Bengali numerals), and a deterministic extractor parses Bengali farm details + numerals (দোআঁশ→loamy, রবি→Rabi, ২ একর→2 acres) so the profile is captured reliably.
 - **Marketplace / supplier comparison** — ranked by price, delivery, distance, rating (`domain/suppliers`, mock catalog).
 - **Market price intelligence** — trend + sell-now/store/wait recommendation (`domain/market`).
 - **bdapps CaaS payment** — full sandbox checkout, operator-balance deduction, receipt (see below).
-- _Not attempted (deliberate scope control): Bengali/voice interaction, live escrow._
+- _Not attempted (deliberate scope control): voice interaction, live escrow._
 
 ---
 
@@ -141,7 +142,8 @@ Implements the official **bdapps TAP / CaaS API** (`ROB-API-DGD v1.1.3`) in **sa
 
 - Success = `statusCode: "S1000"`. Real error codes handled: **`E1313`** (auth failed), **`E1326`** (insufficient balance), **`E1308`** (charging error), **`E1850/E1851/E1852`** (OTP invalid/expired/max-attempts).
 - Holds a **real operator balance** (`.data/bdapps-state.json`) that is deducted on debit; direct-debit is **idempotent** by `externalTrxId`.
-- Try it live in the **💳 bdapps Pay** tab — it runs each endpoint and shows the full request/response for each, plus a printed receipt. Passwords are masked in the displayed requests.
+- **Credentials never touch the browser:** the whole flow runs server-side at `/api/bdapps/checkout` using env credentials. The **password is masked** in every logged request and the **OTP is masked** (delivered by SMS in production).
+- Try it live in the **💳 bdapps Pay** tab — it shows the full request/response for each step, the balance deduction, and a printed receipt.
 
 The AI agent can also drive the whole flow itself via the `bdapps_checkout` tool when a farmer asks to buy inputs.
 
@@ -154,7 +156,7 @@ The AI agent can also drive the whole flow itself via the `bdapps_checkout` tool
 | **Open-Meteo** (`api.open-meteo.com`) | Real external API | ❌ No | Live geocoding + 14-day forecast |
 | **OpenAI** (`gpt-4o`) *or* **Gemini** (`gemini-2.5-flash`) | Real LLM API | ✅ one key | Agent reasoning + function-calling |
 | **OpenAI vision** *or* **Gemini vision** | Real vision API | ✅ same key | Leaf-image disease detection |
-| **`text-embedding-3-small`** *or* **`text-embedding-004`** | Real embeddings API | ✅ same key | Semantic RAG vectors |
+| **`text-embedding-3-small`** *or* **`gemini-embedding-001`** | Real embeddings API | ✅ same key | Semantic RAG vectors |
 | **bdapps CaaS** | Sandbox simulator | ❌ No | Payment checkout (faithful to the spec) |
 
 ---
@@ -167,8 +169,12 @@ The AI agent can also drive the whole flow itself via the `bdapps_checkout` tool
 | LLM reasoning & function-calling | **REAL** — OpenAI GPT-4o or Google Gemini |
 | Leaf-image disease detection | **REAL** — vision model classification, KB-grounded treatment |
 | RAG retrieval (BM25 + semantic embeddings) | **REAL** — over a curated corpus |
-| Knowledge-base **content** | **REAL, compiled from public sources** (BARI FRG 2018, BRRI, DAE, BADC, FAO), paraphrased into the corpus in `src/data/knowledge.ts` |
-| Crop agronomy, costs, yields, prices | **Curated reference values** from Bangladesh extension data; internally consistent and test-verified. Treat as realistic defaults, not a live feed. |
+| **Fertilizer doses & split timings** | **REAL — extracted from the official BARC Fertilizer Recommendation Guide-2024** (downloaded during the event), with printed page numbers per crop. See `kb-sources/EXTRACTED-DATA.md` |
+| **Crop yields** | **REAL — BBS Yearbook of Agricultural Statistics 2024, Table 2.1.1** (national averages 2023-24, kg/acre, page-cited) |
+| **Sowing windows** | **REAL — BBS Yearbook 2024, §1.8 Crop Calendar** (pp. 24–25) |
+| **Rice price** | **REAL — official 2026 Boro procurement price Tk 36/kg** (FPMU Fortnightly Foodgrain Outlook #465, 25 Jun 2026, via DAM) |
+| Other crop prices | **Reference values from DAM market ranges** (labelled; verify at market.dam.gov.bd at sale time) |
+| Per-acre production costs | **Team estimates** calibrated so benefit-cost ratios land in the Bangladesh smallholder range (BCR ≈ 1.4–2.0); labelled as estimates |
 | Financial math | **REAL** — deterministic, inspectable, unit-tested |
 | Market price history | **MOCK** — deterministic seeded series; the sell/store/wait **logic** is real |
 | Supplier catalog | **MOCK** — seeded catalog; the ranking **logic** is real |
@@ -177,22 +183,29 @@ The AI agent can also drive the whole flow itself via the `bdapps_checkout` tool
 
 ---
 
-## 📚 Knowledge base (RAG)
+## 📚 Knowledge base (RAG) — built from real government documents
 
-12 documents compiled from public Bangladesh agronomic references, chunked into ~30 passages and retrieved with a **hybrid** ranker: **BM25 lexical** (always on, deterministic) blended with **Gemini semantic embeddings** (when a key is set), cached to `.data/kb-index.json`. Retrieved passages are shown in the dashboard with their source and score, and the agent grounds crop/fertilizer/season/pest advice in them.
+Three official documents were **downloaded and ingested during the event** (PDFs in `kb-sources/`, full extraction log with page numbers in [`kb-sources/EXTRACTED-DATA.md`](kb-sources/EXTRACTED-DATA.md)):
 
-Topics: cropping seasons, soil suitability, fertilizer recommendation & splitting, rice/wheat/maize/potato/pulses guides, irrigation & water management, IPM, farm economics, post-harvest & marketing.
+1. **Fertilizer Recommendation Guide-2024** — BARC. Per-crop N-P-K-S doses and split-application timings, extracted from pp. 72–110.
+2. **Yearbook of Agricultural Statistics 2024** — BBS. National yields (Table 2.1.1, pp. 41–44) and the official Crop Calendar (§1.8, pp. 24–25).
+3. **Fortnightly Foodgrain Outlook #465 (25 Jun 2026)** — FPMU/Ministry of Food, prices via DAM. Official 2026 Boro procurement price.
+
+The extracted values live in **`src/data/authoritative.ts` — a single source of truth** that generates *both* the RAG corpus text *and* the numbers used by the fertilizer scheduler, financial engine and season planner. Change a dose there and the retrieval index, the dashboard citation and the computed plan all change together — the knowledge base genuinely governs the outputs.
+
+Retrieval is **hybrid**: BM25 lexical (always on, deterministic) blended with semantic embeddings, cached to `.data/kb-index.json`. Retrieved passages appear in the dashboard with publisher, year, page-bearing titles and source links, and per-card "Grounded in" citation chips sit beside the crop ranking, fertilizer schedule and pest advice. The remaining corpus (soil suitability, IPM, irrigation, post-harvest) is compiled from public SRDI/DAE/FAO guidance and labelled accordingly.
 
 ---
 
 ## 🧪 Tests
 
-`npm test` runs unit tests (Node test runner via `tsx`) covering the scored **financial math**:
-- cost lines sum to total; revenue = yield × price; profit = revenue − cost; ROI = profit/cost.
-- break-even yield/price genuinely zero out profit.
-- linearity in area; correct response to cost/price/yield factors; budget flagging.
-- scenario deltas are correctly signed (rain drop ↓ profit for water-hungry crops, price rise ↑ profit).
-- crop-data integrity (unique ids, positive costs/yields, season coverage).
+`npm test` runs 26 unit tests (Node test runner via `tsx`):
+- **Financial math** — cost lines sum to total; revenue = yield × price; profit = revenue − cost; ROI = profit/cost; break-even genuinely zeros out profit; area linearity; cost/price/yield factors; budget flagging.
+- **Scenario** — deltas correctly signed (rain drop ↓ profit for water-hungry crops, price rise ↑ profit).
+- **Season correctness** — Rabi crops sow in the winter window (not July); sowing rolls to next year once passed; seasonal climate norms.
+- **Pipeline composition** — the full mandatory pipeline produces a coherent plan; Rabi never recommends monsoon rice; pulses get one urea dose; rice gets rice-specific stages.
+- **Persistence race** — 16 concurrent artifact writes + messages all survive (proves the store mutex).
+- **Crop-data integrity** — unique ids, positive costs/yields, season coverage.
 
 The bdapps endpoints are additionally smoke-verifiable with `curl` (see the flow above).
 
@@ -215,7 +228,7 @@ src/
     vision/diagnose.ts       # leaf-image disease detection (KB-grounded)
     weather/openMeteo.ts     # live weather + BD-aware geocoding
     rag/retriever.ts         # hybrid BM25 + semantic retrieval
-    domain/                  # financials, recommender, planner, fertilizer, pests, scenario, market, suppliers
+    domain/                  # financials, recommender, planner, fertilizer, pests, scenario, market, suppliers, season, phenology
     bdapps/                  # CaaS simulator + checkout client
     memory/store.ts          # cross-session persistence
   components/                # Dashboard cards, TracePanel, BdappsPanel, Markdown

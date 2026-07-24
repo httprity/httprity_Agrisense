@@ -1,5 +1,5 @@
-import type { KbChunk, RetrievalHit } from "@/lib/types";
-import { KB_DOCS } from "@/data/knowledge";
+import type { KbChunk, RetrievalHit, Citation } from "@/lib/types";
+import { KB_DOCS, DOC_META } from "@/data/knowledge";
 import { embedProviderInfo, llmEmbed } from "@/lib/llm/provider";
 import { readJson, writeJson } from "@/lib/util/dataStore";
 
@@ -27,6 +27,7 @@ function chunkDocs(): KbChunk[] {
     let buf: string[] = [];
     let len = 0;
     let idx = 0;
+    const meta = DOC_META[doc.id];
     const flush = () => {
       if (buf.length === 0) return;
       const text = buf.join(" ").trim();
@@ -35,6 +36,9 @@ function chunkDocs(): KbChunk[] {
         docId: doc.id,
         title: doc.title,
         source: doc.source,
+        publisher: meta?.publisher,
+        year: meta?.year,
+        url: meta?.url,
         text,
         tokens: tokenize(text).length,
       });
@@ -210,6 +214,32 @@ export async function retrieve(query: string, k = 4): Promise<RetrieveResult> {
   combined.sort((a, b) => b.score - a.score);
   const hits = combined.filter((h) => h.score > 0.01).slice(0, k);
   return { hits, mode: usedSemantic ? "hybrid" : "lexical" };
+}
+
+/** Convert a retrieval hit into a real, attributable citation. */
+export function hitToCitation(h: RetrievalHit): Citation {
+  return {
+    title: h.chunk.title,
+    source: h.chunk.source,
+    publisher: h.chunk.publisher,
+    year: h.chunk.year,
+    url: h.chunk.url,
+    snippet: h.chunk.text.length > 220 ? h.chunk.text.slice(0, 217) + "…" : h.chunk.text,
+  };
+}
+
+/** Retrieve the top-k passages for a query as attributable citations. */
+export async function retrieveCitations(query: string, k = 3): Promise<Citation[]> {
+  const { hits } = await retrieve(query, k);
+  // De-duplicate by document so citations point to distinct sources.
+  const seen = new Set<string>();
+  const out: Citation[] = [];
+  for (const h of hits) {
+    if (seen.has(h.chunk.docId)) continue;
+    seen.add(h.chunk.docId);
+    out.push(hitToCitation(h));
+  }
+  return out;
 }
 
 /** Diagnostics for the UI / health checks. */

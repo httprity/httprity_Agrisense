@@ -8,10 +8,10 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "tsx --test tests/financials.test.ts tests/scenario.test.ts tests/crops.test.ts"
+    "test": "tsx --test tests/financials.test.ts tests/scenario.test.ts tests/crops.test.ts tests/season.test.ts tests/pipeline.test.ts tests/persistence.test.ts"
   },
   "dependencies": {
-    "next": "14.2.15",
+    "next": "14.2.35",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },

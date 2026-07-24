@@ -83,7 +83,7 @@ export function simulateScenario(
 
   const dir = deltaNetProfitBdt >= 0 ? "rises" : "falls";
   const narrative =
-    `Under this scenario, net profit ${dir} from ৳${base.netProfitBdt.toLocaleString()} to ` +
+    `Sensitivity estimate (not a yield forecast): net profit ${dir} from ৳${base.netProfitBdt.toLocaleString()} to ` +
     `৳${financials.netProfitBdt.toLocaleString()} (${deltaNetProfitBdt >= 0 ? "+" : ""}৳${deltaNetProfitBdt.toLocaleString()}, ` +
     `ROI ${deltaRoiPct >= 0 ? "+" : ""}${deltaRoiPct} pts). ` +
     narrativeBits.join(" ");

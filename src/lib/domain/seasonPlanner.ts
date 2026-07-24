@@ -1,120 +1,12 @@
 import type { CropRecord, SeasonPlan, PlanStage, WeatherReport } from "@/lib/types";
+import { STAGE_TEMPLATES, phenologyType, type StageTemplate } from "./phenology";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Season planner — turns a crop + start date into a dated calendar of stages,
 // scaled to the crop's real duration and annotated with live-weather notes.
+// Stage templates are CROP-SPECIFIC (see phenology.ts): rice, maize, wheat,
+// pulse, tuber, oilseed, fibre and spice each have their own growth stages.
 // ─────────────────────────────────────────────────────────────────────────────
-
-interface StageTemplate {
-  key: string;
-  title: string;
-  category: PlanStage["category"];
-  atFraction: number; // fraction of duration (0..1); negative = before sowing
-  spanDays: number;
-  actions: string[];
-}
-
-// Generic template that adapts to any field crop by scaling to `durationDays`.
-const TEMPLATE: StageTemplate[] = [
-  {
-    key: "land-prep",
-    title: "Land preparation",
-    category: "land-prep",
-    atFraction: -0.05,
-    spanDays: 7,
-    actions: [
-      "Plough and laddering to a fine tilth",
-      "Level the field for even water/nutrient distribution",
-      "Incorporate any organic matter / decomposed cow dung",
-    ],
-  },
-  {
-    key: "sowing",
-    title: "Sowing / transplanting",
-    category: "sowing",
-    atFraction: 0,
-    spanDays: 5,
-    actions: [
-      "Sow/transplant at the recommended spacing and depth",
-      "Apply basal dose: full TSP + full Gypsum + part of MOP",
-    ],
-  },
-  {
-    key: "establishment",
-    title: "Establishment & first irrigation",
-    category: "irrigation",
-    atFraction: 0.1,
-    spanDays: 4,
-    actions: [
-      "Maintain light moisture for germination/rooting",
-      "First irrigation if no rain (critical early-root stage)",
-    ],
-  },
-  {
-    key: "topdress-1",
-    title: "1st top-dressing (nitrogen)",
-    category: "fertilizer",
-    atFraction: 0.18,
-    spanDays: 3,
-    actions: ["Apply 1st split of Urea", "Ensure standing moisture, not flooding, at application"],
-  },
-  {
-    key: "weeding-1",
-    title: "First weeding",
-    category: "weeding",
-    atFraction: 0.24,
-    spanDays: 5,
-    actions: ["Hand/mechanical weeding", "Remove early weed competition before canopy closes"],
-  },
-  {
-    key: "topdress-2",
-    title: "2nd top-dressing + MOP",
-    category: "fertilizer",
-    atFraction: 0.36,
-    spanDays: 3,
-    actions: ["Apply 2nd split of Urea + remaining MOP", "Avoid application right before heavy rain"],
-  },
-  {
-    key: "pest-check-1",
-    title: "Pest & disease checkpoint",
-    category: "pest-check",
-    atFraction: 0.45,
-    spanDays: 4,
-    actions: ["Scout for stage-typical pests/diseases", "Act on economic threshold, not calendar spraying"],
-  },
-  {
-    key: "reproductive",
-    title: "Reproductive stage & peak water",
-    category: "irrigation",
-    atFraction: 0.6,
-    spanDays: 7,
-    actions: ["Keep water at peak demand (flowering/tuber/boll fill)", "Apply final Urea split if scheduled"],
-  },
-  {
-    key: "pest-check-2",
-    title: "2nd pest & disease checkpoint",
-    category: "pest-check",
-    atFraction: 0.75,
-    spanDays: 4,
-    actions: ["Scout for late-season pests/diseases", "Protect the yield-forming organs"],
-  },
-  {
-    key: "ripening",
-    title: "Ripening & drainage",
-    category: "irrigation",
-    atFraction: 0.9,
-    spanDays: 5,
-    actions: ["Reduce/stop irrigation to aid even ripening", "Drain the field ahead of harvest"],
-  },
-  {
-    key: "harvest",
-    title: "Harvest",
-    category: "harvest",
-    atFraction: 1,
-    spanDays: 7,
-    actions: ["Harvest at physiological maturity", "Dry and store properly / arrange sale"],
-  },
-];
 
 export function generateSeasonPlan(
   crop: CropRecord,
@@ -122,7 +14,8 @@ export function generateSeasonPlan(
   weather?: WeatherReport,
 ): SeasonPlan {
   const duration = crop.durationDays;
-  const stages: PlanStage[] = TEMPLATE.map((t) => {
+  const template = STAGE_TEMPLATES[phenologyType(crop)];
+  const stages: PlanStage[] = template.map((t) => {
     const offsetDays = Math.round(t.atFraction * duration);
     const start = addDays(startDate, offsetDays);
     const end = addDays(start, t.spanDays);
@@ -180,8 +73,10 @@ function weatherNoteFor(
 }
 
 function addDays(d: Date, days: number): Date {
+  // UTC arithmetic on date-only values so Dhaka (+6) formatting never
+  // subtracts a day when serialised via toISOString().
   const r = new Date(d);
-  r.setDate(r.getDate() + days);
+  r.setUTCDate(r.getUTCDate() + days);
   return r;
 }
 function iso(d: Date): string {

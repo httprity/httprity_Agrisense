@@ -9,9 +9,13 @@ import type {
   PestRisk,
 } from "@/lib/types";
 
+export type Lang = "en" | "bn";
+
 // Mutable per-request working context shared across tool calls.
 export interface AgentContext {
   farmId: string;
+  runId: string;
+  lang: Lang;
   profile: FarmProfile;
   weather?: WeatherReport;
   recommendations?: CropRecommendation[];
@@ -38,4 +42,5 @@ export type AgentEvent =
 export interface AgentInput {
   farmId: string;
   message: string;
+  lang?: Lang;
 }

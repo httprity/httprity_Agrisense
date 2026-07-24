@@ -26,7 +26,21 @@ export const STATUS = {
   OTP_EXPIRED: "E1851",
   OTP_MAX_ATTEMPTS: "E1852",
   SYSTEM_ERROR: "E1601",
+  // Retry-able per the bdapps spec (Appendix A, "Error Codes (Retry-able)")
+  THROTTLED: "E1318", // transaction limit per second exceeded
+  DELIVERY_FAILED: "E1602", // message delivery failed, please retry
+  TEMP_SYSTEM_ERROR: "E1603", // temporary system error
 } as const;
+
+/**
+ * Codes the bdapps spec marks retry-able. The client retries these ONCE with a
+ * short backoff; everything else is treated as terminal.
+ */
+export const RETRYABLE_CODES: ReadonlySet<string> = new Set([
+  STATUS.THROTTLED,
+  STATUS.DELIVERY_FAILED,
+  STATUS.TEMP_SYSTEM_ERROR,
+]);
 
 const STATUS_DETAIL: Record<string, string> = {
   S1000: "Request was successfully processed",
@@ -38,7 +52,32 @@ const STATUS_DETAIL: Record<string, string> = {
   E1851: "OTP request has expired",
   E1852: "Maximum number of OTP attempts reached",
   E1601: "System experienced an unexpected error.",
+  E1318: "Transaction limit per second has exceeded. Please throttle requests.",
+  E1602: "Message delivery failed. Please retry",
+  E1603: "Temporary System Error occurred while delivering your request.",
 };
+
+/**
+ * Fault injection for demos/tests: set the next call of a given operation to
+ * return a specific status code once (e.g. E1318) so retry handling and
+ * graceful degradation can be demonstrated live.
+ */
+let injectedFault: { op: string; code: string; remaining: number } | null = null;
+export function injectFault(op: string, code: string, times = 1) {
+  injectedFault = { op, code, remaining: times };
+}
+export function clearFaults() {
+  injectedFault = null;
+}
+function takeFault(op: string): string | null {
+  if (injectedFault && injectedFault.op === op && injectedFault.remaining > 0) {
+    injectedFault.remaining--;
+    const code = injectedFault.code;
+    if (injectedFault.remaining <= 0) injectedFault = null;
+    return code;
+  }
+  return null;
+}
 
 export interface Subscriber {
   msisdn: string; // normalized "tel:88017XXXXXXXX"
@@ -158,6 +197,8 @@ export async function queryBalance(req: any) {
 export async function listPaymentInstruments(req: any) {
   if (!authOk(req.applicationId, req.password))
     return { statusCode: STATUS.AUTH_FAILED, statusDetail: detail(STATUS.AUTH_FAILED) };
+  const fault = takeFault("list/pi");
+  if (fault) return { statusCode: fault, statusDetail: detail(fault) };
   return {
     statusCode: STATUS.SUCCESS,
     statusDetail: detail(STATUS.SUCCESS),
@@ -228,6 +269,9 @@ export async function directDebit(req: any) {
   if (!req.externalTrxId || !(amount > 0)) {
     return { statusCode: STATUS.INVALID_REQUEST, statusDetail: detail(STATUS.INVALID_REQUEST) };
   }
+
+  const fault = takeFault("direct/debit");
+  if (fault) return { statusCode: fault, statusDetail: detail(fault), externalTrxId: req.externalTrxId };
 
   const state = await loadState();
   const msisdn = normalizeMsisdn(req.subscriberId);

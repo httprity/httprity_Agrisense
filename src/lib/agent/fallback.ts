@@ -1,6 +1,7 @@
 import type { AgentContext } from "./types";
 import type { TraceStep, FarmProfile } from "@/lib/types";
 import { executeTool, missingFields } from "./tools";
+import { extractProfile } from "./extract";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Deterministic agronomy engine — the resilient fallback used when no LLM key is
@@ -10,17 +11,10 @@ import { executeTool, missingFields } from "./tools";
 // the demo never dead-ends and every number still comes from a real tool call.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const DISTRICTS = [
-  "Dhaka", "Bogura", "Bogra", "Rangpur", "Rajshahi", "Khulna", "Sylhet", "Barisal", "Comilla",
-  "Cumilla", "Mymensingh", "Jessore", "Jashore", "Dinajpur", "Faridpur", "Tangail", "Pabna",
-  "Kushtia", "Noakhali", "Feni", "Gazipur", "Narsingdi", "Jamalpur", "Naogaon", "Natore",
-  "Chattogram", "Chittagong", "Cox's Bazar", "Gopalganj", "Madaripur", "Sirajganj",
-];
-
 export async function runDeterministic(message: string, ctx: AgentContext): Promise<string> {
-  const patch = parseProfile(message);
+  const patch = extractProfile(message);
   if (Object.keys(patch).length > 0) {
-    await step(ctx, "update_farm_profile", patch);
+    await step(ctx, "update_farm_profile", patch as Record<string, unknown>);
   }
 
   const missing = missingFields(ctx.profile);
@@ -56,7 +50,7 @@ export async function runDeterministic(message: string, ctx: AgentContext): Prom
 async function step(ctx: AgentContext, tool: string, args: Record<string, unknown>): Promise<unknown> {
   const s0 = Date.now();
   const call: TraceStep = {
-    id: `t${ctx.traceIndex}`,
+    id: `${ctx.runId}:t${ctx.traceIndex}`,
     index: ctx.traceIndex++,
     type: "tool_call",
     tool,
@@ -80,7 +74,7 @@ async function step(ctx: AgentContext, tool: string, args: Record<string, unknow
   call.ok = ok;
 
   const resStep: TraceStep = {
-    id: `t${ctx.traceIndex}`,
+    id: `${ctx.runId}:t${ctx.traceIndex}`,
     index: ctx.traceIndex++,
     type: "tool_result",
     tool,
@@ -96,53 +90,6 @@ async function step(ctx: AgentContext, tool: string, args: Record<string, unknow
 }
 
 // ── Lightweight message parsing (best-effort; the LLM path is richer) ────────
-function parseProfile(message: string): Partial<FarmProfile> {
-  const m = message.toLowerCase();
-  const patch: Partial<FarmProfile> = {};
-
-  // farm size
-  const acre = m.match(/(\d+(?:\.\d+)?)\s*acre/);
-  const bigha = m.match(/(\d+(?:\.\d+)?)\s*bigha/);
-  if (acre) patch.farmSizeAcres = parseFloat(acre[1]);
-  else if (bigha) patch.farmSizeAcres = Math.round(parseFloat(bigha[1]) * 0.33 * 100) / 100;
-
-  // budget
-  const budget =
-    m.match(/(?:৳|tk|taka|bdt)\s*([\d,]+)/) || m.match(/([\d,]{3,})\s*(?:taka|tk|bdt|৳)/);
-  if (budget) patch.budgetBDT = parseInt(budget[1].replace(/,/g, ""), 10);
-
-  // soil
-  if (/\bsandy[-\s]?loam/.test(m)) patch.soilType = "sandy-loam";
-  else if (/\bclay[-\s]?loam/.test(m)) patch.soilType = "clay-loam";
-  else if (/\bsilt[-\s]?loam/.test(m)) patch.soilType = "silt-loam";
-  else if (/\bsandy/.test(m)) patch.soilType = "sandy";
-  else if (/\bclay/.test(m)) patch.soilType = "clay";
-  else if (/\bloam/.test(m)) patch.soilType = "loamy";
-  else if (/\bsilt/.test(m)) patch.soilType = "silt";
-
-  // water
-  if (/rain[-\s]?fed|rainfed|no irrigation/.test(m)) patch.waterAvailability = "rainfed";
-  else if (/limited water|scarce water|little water/.test(m)) patch.waterAvailability = "limited";
-  else if (/abundant|plenty of water|canal|river|deep tube ?well/.test(m)) patch.waterAvailability = "abundant";
-  else if (/moderate|tube ?well|shallow|irrigation/.test(m)) patch.waterAvailability = "moderate";
-
-  // season
-  if (/\baus\b|pre[-\s]?monsoon/.test(m)) patch.targetSeason = "Kharif-1 (Aus / pre-monsoon)";
-  else if (/\baman\b|monsoon/.test(m)) patch.targetSeason = "Kharif-2 (Aman / monsoon)";
-  else if (/\brabi\b|\bboro\b|winter|dry season/.test(m)) patch.targetSeason = "Rabi (winter / dry)";
-
-  // location — district match, else "in <Place>"
-  const dist = DISTRICTS.find((d) => m.includes(d.toLowerCase()));
-  if (dist) patch.location = { name: dist, latitude: NaN, longitude: NaN };
-  else {
-    const loc = message.match(/\b(?:in|at|near|from)\s+([A-Z][a-zA-Z'\s]{2,25})/);
-    if (loc) patch.location = { name: loc[1].trim(), latitude: NaN, longitude: NaN };
-  }
-  // pass location as string so update_farm_profile geocodes it
-  if (patch.location) (patch as any).location = patch.location.name;
-
-  return patch;
-}
 
 function parseScenario(message: string): Record<string, number> | null {
   const m = message.toLowerCase();

@@ -2,11 +2,9 @@
 import React, { useEffect, useState } from "react";
 import { taka } from "./Artifacts";
 
-// Demo (simulator) credentials — match the sandbox defaults. NOT real secrets.
-const APP_ID = "APP_000375";
-const PASSWORD = "a07118cda5215fc6d01db5b2ab848edd";
-const SUBSCRIBER = "tel:8801712345678";
-const maskPw = "••••••••••••••••";
+// NOTE: no application credentials live in the browser. The full CaaS flow runs
+// server-side at /api/bdapps/checkout using env credentials; this panel only
+// shows the balance, the cart, and the returned (masked) request/response log.
 
 interface Item {
   name: string;
@@ -20,6 +18,7 @@ interface Step {
   request: any;
   response: any;
   ok: boolean;
+  retryNote?: string;
 }
 
 const DEFAULT_ITEMS: Item[] = [
@@ -39,7 +38,8 @@ async function post(path: string, body: any) {
 
 export default function BdappsPanel() {
   const [balance, setBalance] = useState<string | null>(null);
-  const [items, setItems] = useState<Item[]>(DEFAULT_ITEMS);
+  const [subscriber, setSubscriber] = useState<string>("—");
+  const [items] = useState<Item[]>(DEFAULT_ITEMS);
   const [steps, setSteps] = useState<Step[]>([]);
   const [receipt, setReceipt] = useState<any>(null);
   const [running, setRunning] = useState(false);
@@ -48,20 +48,18 @@ export default function BdappsPanel() {
   const total = items.reduce((s, i) => s + i.quantity * i.unitPriceBdt, 0);
 
   const refreshBalance = async () => {
-    const r = await post("/api/bdapps/caas/balance/query", {
-      applicationId: APP_ID,
-      password: PASSWORD,
-      subscriberId: SUBSCRIBER,
-      paymentInstrumentName: "Mobile Account",
-    });
-    setBalance(r.chargeableBalance ?? null);
+    const state = await fetch("/api/bdapps/state").then((x) => x.json());
+    const subs = state.subscribers ? Object.values(state.subscribers) : [];
+    const first: any = subs[0];
+    if (first) {
+      setBalance(String(first.balanceBdt));
+      setSubscriber(first.msisdn);
+    }
   };
 
   useEffect(() => {
     refreshBalance();
   }, []);
-
-  const addStep = (s: Step) => setSteps((prev) => [...prev, s]);
 
   const runCheckout = async () => {
     setRunning(true);
@@ -69,46 +67,14 @@ export default function BdappsPanel() {
     setReceipt(null);
     setError(null);
     try {
-      // 1) Query Balance
-      const qbReq = { applicationId: APP_ID, password: PASSWORD, subscriberId: SUBSCRIBER, paymentInstrumentName: "Mobile Account" };
-      const qb = await post("/api/bdapps/caas/balance/query", qbReq);
-      addStep({ step: "1. Query Balance", endpoint: "/caas/balance/query", request: { ...qbReq, password: maskPw }, response: qb, ok: qb.statusCode === "S1000" });
-      setBalance(qb.chargeableBalance ?? balance);
-
-      // 2) Payment Instruments
-      const piReq = { applicationId: APP_ID, password: PASSWORD, subscriberId: SUBSCRIBER, type: "all" };
-      const pi = await post("/api/bdapps/caas/list/pi", piReq);
-      addStep({ step: "2. Payment Instruments", endpoint: "/caas/list/pi", request: { ...piReq, password: maskPw }, response: pi, ok: pi.statusCode === "S1000" });
-
-      // 3) Request OTP
-      const otpReq = { applicationId: APP_ID, password: PASSWORD, subscriberId: SUBSCRIBER };
-      const otp = await post("/api/bdapps/subscription/otp/request", otpReq);
-      addStep({ step: "3. Request OTP", endpoint: "/subscription/otp/request", request: { ...otpReq, password: maskPw }, response: otp, ok: otp.statusCode === "S1000" });
-
-      // 4) Verify OTP (simulator delivered it in _simulator.otp)
-      const vReq = { applicationId: APP_ID, password: PASSWORD, referenceNo: otp.referenceNo, otp: otp?._simulator?.otp };
-      const v = await post("/api/bdapps/subscription/otp/verify", vReq);
-      addStep({ step: "4. Verify OTP", endpoint: "/subscription/otp/verify", request: { ...vReq, password: maskPw, otp: "••••••" }, response: v, ok: v.statusCode === "S1000" });
-
-      // 5) Direct Debit
-      const ddReq = {
-        applicationId: APP_ID,
-        password: PASSWORD,
-        externalTrxId: `AGRI-${Date.now()}`,
-        amount: total.toFixed(2),
-        subscriberId: SUBSCRIBER,
-        currency: "BDT",
-        paymentInstrumentName: "Mobile Account",
-        description: "AgriSense input purchase",
-      };
-      const dd = await post("/api/bdapps/caas/direct/debit", ddReq);
-      addStep({ step: "5. Direct Debit (charge)", endpoint: "/caas/direct/debit", request: { ...ddReq, password: maskPw }, response: dd, ok: dd.statusCode === "S1000" });
-
-      if (dd.statusCode === "S1000") {
-        setReceipt({ ...dd, items, total });
-        if (dd._balanceAfter) setBalance(dd._balanceAfter);
+      // Entire flow runs server-side — no credentials in the browser.
+      const result = await post("/api/bdapps/checkout", { items });
+      setSteps(result.steps || []);
+      if (result.success) {
+        setReceipt(result.receipt);
+        if (result.receipt?.balanceAfterBdt) setBalance(result.receipt.balanceAfterBdt);
       } else {
-        setError(dd.statusDetail || "Charge failed");
+        setError(result.error || "Checkout failed");
         await refreshBalance();
       }
     } catch (e: any) {
@@ -131,7 +97,8 @@ export default function BdappsPanel() {
       <div className="card">
         <div className="flex items-center justify-between">
           <h3 className="flex items-center gap-2 text-sm font-bold text-brand-200">
-            💳 bdapps CaaS Payment Gateway <span className="chip !text-[10px]">SANDBOX</span>
+            💳 bdapps CaaS — <span className="font-normal">bdapps-compatible simulator</span>
+            <span className="chip !text-[10px]">SANDBOX</span>
           </h3>
           <button onClick={reset} className="btn-ghost !py-1 !text-xs">Reset balance</button>
         </div>
@@ -142,7 +109,7 @@ export default function BdappsPanel() {
           </div>
           <div className="rounded-xl border border-white/10 bg-white/5 px-3 py-2">
             <div className="label">Subscriber</div>
-            <div className="truncate font-mono text-xs text-slate-200">{SUBSCRIBER}</div>
+            <div className="truncate font-mono text-xs text-slate-200">{subscriber}</div>
           </div>
           <div className="rounded-xl border border-white/10 bg-white/5 px-3 py-2">
             <div className="label">Cart total</div>
@@ -163,8 +130,8 @@ export default function BdappsPanel() {
           {running ? "Processing…" : `Pay ${taka(total)} via bdapps CaaS`}
         </button>
         <p className="mt-1 text-[11px] text-slate-500">
-          Runs the full flow: Query Balance → Payment Instruments → Request OTP → Verify OTP → Direct Debit, against the
-          faithful sandbox endpoints. OTP is auto-delivered by the simulator.
+          Runs the full flow server-side: Query Balance → Payment Instruments → Request OTP → Verify OTP → Direct Debit.
+          Credentials stay on the server; the OTP is masked (delivered by SMS in production).
         </p>
       </div>
 
@@ -177,6 +144,11 @@ export default function BdappsPanel() {
             </span>
           </div>
           <div className="font-mono text-[10px] text-slate-500">POST {s.endpoint}</div>
+          {s.retryNote && (
+            <div className="mt-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-200">
+              🔁 {s.retryNote}
+            </div>
+          )}
           <div className="mt-1 grid gap-1.5 md:grid-cols-2">
             <div>
               <div className="label mb-0.5">Request →</div>
@@ -205,8 +177,8 @@ export default function BdappsPanel() {
             <div className="kv"><span className="text-slate-400">Internal Trx ID</span><span className="font-mono text-xs">{receipt.internalTrxId}</span></div>
             <div className="kv"><span className="text-slate-400">Reference ID</span><span className="font-mono text-xs">{receipt.referenceId}</span></div>
             <div className="kv"><span className="text-slate-400">Timestamp</span><span className="font-mono text-xs">{receipt.timeStamp}</span></div>
-            <div className="kv"><span className="text-slate-400">Amount charged</span><span className="font-bold">{taka(receipt.total)}</span></div>
-            <div className="kv"><span className="text-slate-400">Balance after</span><span className="font-bold text-brand-300">{taka(Number(receipt._balanceAfter))}</span></div>
+            <div className="kv"><span className="text-slate-400">Amount charged</span><span className="font-bold">{taka(receipt.totalBdt)}</span></div>
+            <div className="kv"><span className="text-slate-400">Balance after</span><span className="font-bold text-brand-300">{taka(Number(receipt.balanceAfterBdt))}</span></div>
           </div>
         </div>
       )}

@@ -41,6 +41,29 @@ function SectionTitle({ icon, children }: { icon: string; children: React.ReactN
   );
 }
 
+// Real, attributable citations shown beside a recommendation.
+function Citations({ items }: { items?: any[] }) {
+  if (!items || items.length === 0) return null;
+  return (
+    <div className="mt-2 border-t border-white/10 pt-1.5">
+      <div className="label mb-1">📚 Grounded in (retrieved sources)</div>
+      <div className="flex flex-wrap gap-1">
+        {items.map((c, i) => {
+          const label = `${c.title} · ${(c.publisher || c.source || "").split("—")[0].trim()}${c.year ? " " + c.year : ""}`;
+          return c.url ? (
+            <a key={i} href={c.url} target="_blank" rel="noreferrer" title={c.snippet}
+              className="chip !text-[10px] hover:bg-white/10 hover:text-brand-200">
+              {label} ↗
+            </a>
+          ) : (
+            <span key={i} className="chip !text-[10px]" title={c.snippet}>{label}</span>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 // ── Weather ──────────────────────────────────────────────────────────────────
 function WeatherCard({ w }: { w: WeatherReport }) {
   return (
@@ -73,16 +96,19 @@ function WeatherCard({ w }: { w: WeatherReport }) {
 }
 
 // ── Crop recommendations ─────────────────────────────────────────────────────
-function CropCards({ recs }: { recs: CropRecommendation[] }) {
+function CropCards({ recs, selectedId }: { recs: CropRecommendation[]; selectedId?: string }) {
+  // The star follows the ONE authoritative selected crop (falls back to rank #1),
+  // so the dashboard, plan and final answer always agree.
+  const starId = selectedId && recs.some((r) => r.crop.id === selectedId) ? selectedId : recs[0]?.crop.id;
   return (
     <div className="card animate-fade-in">
       <SectionTitle icon="🌾">Crop Recommendations</SectionTitle>
       <div className="grid gap-2 md:grid-cols-2">
-        {recs.map((r, i) => (
-          <div key={r.crop.id} className={`rounded-xl border p-3 ${i === 0 ? "border-brand-500/40 bg-brand-500/10" : "border-white/10 bg-white/5"}`}>
+        {recs.map((r) => (
+          <div key={r.crop.id} className={`rounded-xl border p-3 ${r.crop.id === starId ? "border-brand-500/40 bg-brand-500/10" : "border-white/10 bg-white/5"}`}>
             <div className="flex items-center justify-between">
               <div className="font-bold text-white">
-                {i === 0 && <span className="mr-1">⭐</span>}
+                {r.crop.id === starId && <span className="mr-1">⭐</span>}
                 {r.crop.name} <span className="text-xs text-slate-400">{r.crop.localName}</span>
               </div>
               <span className={`chip ${riskColor(r.riskLevel)}`}>{r.riskLevel} risk</span>
@@ -107,6 +133,7 @@ function CropCards({ recs }: { recs: CropRecommendation[] }) {
           </div>
         ))}
       </div>
+      <Citations items={recs[0]?.citations} />
     </div>
   );
 }
@@ -127,6 +154,11 @@ function SeasonPlanCard({ plan }: { plan: SeasonPlan }) {
     <div className="card animate-fade-in">
       <SectionTitle icon="📅">
         Season Calendar — {plan.crop} · {plan.startDate} → {plan.harvestDate} ({plan.durationDays} days)
+        {(plan as any).sowingWindow && (
+          <span className="chip !text-[10px]" title="Normal sowing window for this crop">
+            window: {(plan as any).sowingWindow}
+          </span>
+        )}
       </SectionTitle>
       <ol className="relative space-y-2 border-l border-white/10 pl-4">
         {plan.stages.map((s) => (
@@ -191,6 +223,25 @@ function FinancialCard({ fin }: { fin: FinancialProjection }) {
           </tbody>
         </table>
       </div>
+      {fin.range && (
+        <div className="mt-2 grid grid-cols-3 gap-2 text-center">
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5">
+            <div className="label">Conservative</div>
+            <div className="text-sm font-bold text-amber-200">{taka(fin.range.conservative.netProfitBdt)}</div>
+            <div className="text-[10px] text-slate-400">ROI {fin.range.conservative.roiPct}% · {fin.range.conservative.label}</div>
+          </div>
+          <div className="rounded-lg border border-white/15 bg-white/10 px-2 py-1.5">
+            <div className="label">Base</div>
+            <div className="text-sm font-bold text-white">{taka(fin.netProfitBdt)}</div>
+            <div className="text-[10px] text-slate-400">ROI {fin.roiPct}%</div>
+          </div>
+          <div className="rounded-lg border border-brand-500/30 bg-brand-500/10 px-2 py-1.5">
+            <div className="label">Optimistic</div>
+            <div className="text-sm font-bold text-brand-200">{taka(fin.range.optimistic.netProfitBdt)}</div>
+            <div className="text-[10px] text-slate-400">ROI {fin.range.optimistic.roiPct}% · {fin.range.optimistic.label}</div>
+          </div>
+        </div>
+      )}
       {fin.budgetBdt != null && (
         <div className={`mt-2 text-xs ${fin.withinBudget ? "text-brand-300" : "text-amber-300"}`}>
           {fin.withinBudget ? "✅ Within" : "⚠️ Exceeds"} the {taka(fin.budgetBdt)} budget.
@@ -234,6 +285,7 @@ function FertilizerCard({ plan }: { plan: FertilizerPlan }) {
           </div>
         </div>
       )}
+      <Citations items={(plan as any).citations} />
     </div>
   );
 }
@@ -258,6 +310,7 @@ function PestCard({ pests }: { pests: PestRisk[] }) {
           </div>
         ))}
       </div>
+      <Citations items={pests[0]?.citations} />
     </div>
   );
 }
@@ -339,7 +392,15 @@ function RetrievalCard({ r }: { r: any }) {
               <span className="text-[10px] text-slate-500">score {p.score}</span>
             </div>
             <div className="text-[12px] text-slate-300">{p.text}</div>
-            <div className="mt-0.5 text-[10px] text-slate-500">— {p.source}</div>
+            <div className="mt-0.5 text-[10px] text-slate-500">
+              — {p.publisher || p.source}{p.year ? `, ${p.year}` : ""}
+              {p.url && (
+                <>
+                  {" · "}
+                  <a href={p.url} target="_blank" rel="noreferrer" className="text-brand-300 underline">source ↗</a>
+                </>
+              )}
+            </div>
           </div>
         ))}
       </div>
@@ -367,7 +428,7 @@ export default function Dashboard({ artifacts }: { artifacts: Record<string, any
   return (
     <div className="space-y-3">
       {has("weather") && <WeatherCard w={artifacts.weather} />}
-      {has("recommendations") && <CropCards recs={artifacts.recommendations} />}
+      {has("recommendations") && <CropCards recs={artifacts.recommendations} selectedId={artifacts.selectedCropId} />}
       {has("financials") && <FinancialCard fin={artifacts.financials} />}
       {has("seasonPlan") && <SeasonPlanCard plan={artifacts.seasonPlan} />}
       {has("fertilizer") && <FertilizerCard plan={artifacts.fertilizer} />}

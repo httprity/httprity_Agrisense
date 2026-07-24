@@ -5,8 +5,28 @@ import {
   verifyOtp,
   directDebit,
   STATUS,
+  RETRYABLE_CODES,
   BDAPPS_DEFAULT_MSISDN,
 } from "./caasSimulator";
+
+/**
+ * Call a CaaS operation, retrying ONCE with a short backoff if the gateway
+ * returns a retry-able status (E1318 throttled, E1602 delivery failed,
+ * E1603 temporary system error) per the bdapps spec, Appendix A.
+ * `retried` reports whether a retry actually happened so the trace can show it.
+ */
+async function callWithRetry<T extends { statusCode?: string }>(
+  fn: (req: any) => Promise<T>,
+  req: any,
+): Promise<{ res: T; retried: boolean; firstCode?: string }> {
+  const first = await fn(req);
+  if (first?.statusCode && RETRYABLE_CODES.has(first.statusCode)) {
+    await new Promise((r) => setTimeout(r, 400)); // brief backoff
+    const second = await fn(req);
+    return { res: second, retried: true, firstCode: first.statusCode };
+  }
+  return { res: first, retried: false };
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // bdapps CaaS client — orchestrates the complete checkout flow against the
@@ -29,6 +49,8 @@ export interface CheckoutStep {
   request: Record<string, unknown>;
   response: Record<string, unknown>;
   ok: boolean;
+  /** Set when a retry-able code was returned and the call was retried once. */
+  retryNote?: string;
 }
 
 export interface CheckoutResult {
@@ -90,7 +112,8 @@ export async function runCheckout(opts: {
 
   // 2) Get Payment Instrument List
   const piReq = { applicationId, password, subscriberId, type: "all" };
-  const piRes = await listPaymentInstruments(piReq);
+  const pi = await callWithRetry(listPaymentInstruments, piReq);
+  const piRes = pi.res;
   steps.push({
     step: "2. Get Payment Instruments",
     endpoint: "/caas/list/pi",
@@ -98,23 +121,34 @@ export async function runCheckout(opts: {
     request: mask(piReq),
     response: piRes,
     ok: piRes.statusCode === STATUS.SUCCESS,
+    retryNote: pi.retried ? `Gateway returned retry-able ${pi.firstCode} — retried once after 400 ms backoff.` : undefined,
   });
+  if (piRes.statusCode !== STATUS.SUCCESS)
+    return { success: false, steps, error: `Payment instrument lookup failed: ${piRes.statusDetail}` };
 
   // 3) Request OTP
   const otpReq = { applicationId, password, subscriberId };
   const otpRes: any = await requestOtp(otpReq);
+  // Mask the OTP in the recorded response — in production it is delivered by SMS,
+  // so it must never appear in an API log or reach the browser.
+  const otpResMasked = {
+    ...otpRes,
+    _simulatedSms: otpRes._simulator ? { otp: "••••••", channel: "SMS", note: otpRes._simulator.note } : undefined,
+    _simulator: undefined,
+  };
   steps.push({
     step: "3. Request OTP",
     endpoint: "/subscription/otp/request",
     method: "POST",
     request: mask(otpReq),
-    response: otpRes,
+    response: otpResMasked,
     ok: otpRes.statusCode === STATUS.SUCCESS,
   });
   if (otpRes.statusCode !== STATUS.SUCCESS)
     return { success: false, steps, error: `OTP request failed: ${otpRes.statusDetail}` };
 
-  // 4) Verify OTP (simulator delivered it in _simulator.otp)
+  // 4) Verify OTP (simulator delivered it in _simulator.otp). The server reads it
+  // internally; the recorded step above masks it so it never leaves the server.
   const otp = otpRes?._simulator?.otp;
   const vReq = { applicationId, password, referenceNo: otpRes.referenceNo, otp };
   const vRes = await verifyOtp(vReq);
@@ -140,7 +174,8 @@ export async function runCheckout(opts: {
     paymentInstrumentName: "Mobile Account",
     description: opts.description || "AgriSense input purchase",
   };
-  const ddRes: any = await directDebit(ddReq);
+  const dd = await callWithRetry(directDebit as any, ddReq);
+  const ddRes: any = dd.res;
   steps.push({
     step: "5. Direct Debit (charge)",
     endpoint: "/caas/direct/debit",
@@ -148,6 +183,7 @@ export async function runCheckout(opts: {
     request: mask(ddReq),
     response: ddRes,
     ok: ddRes.statusCode === STATUS.SUCCESS,
+    retryNote: dd.retried ? `Gateway returned retry-able ${dd.firstCode} — retried once after 400 ms backoff (idempotent via externalTrxId).` : undefined,
   });
 
   if (ddRes.statusCode !== STATUS.SUCCESS) {
