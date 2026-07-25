@@ -226,6 +226,8 @@ export interface FertilizerPlan {
   doses: FertilizerDose[];
   irrigation: IrrigationEvent[];
   totalFertilizerCostBdt: number;
+  /** Soil-specific management guidance (and, on light soils, why urea is split). */
+  soilNote?: string;
   citations?: Citation[];
 }
 

@@ -405,6 +405,7 @@ export async function executeTool(
         areaOf(ctx),
         defaultStart(ctx, crop.id, args.startDate as string),
         ctx.weather,
+        ctx.profile.soilType,
       );
       plan.citations = await retrieveCitations(`fertilizer recommendation split dose ${crop.name}`, 2);
       if (crop.sources?.fertilizer) {

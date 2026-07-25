@@ -4,8 +4,34 @@ import type {
   FertilizerDose,
   IrrigationEvent,
   WeatherReport,
+  SoilType,
 } from "@/lib/types";
 import { FERT_SPLITS, phenologyType } from "./phenology";
+
+// ── Soil-specific guidance (BARC FRG-2024 / DAE extension practice) ──────────
+// The FRG nutrient TOTALS are fixed by crop + soil-test category; soil TEXTURE
+// changes how that nitrogen is best delivered and managed. Light (sandy) soils
+// leach N, so top-dresses are split smaller and more frequent; heavy (clay)
+// soils fix phosphorus and waterlog. These notes are guidance, not invented
+// doses — the cited kg totals are unchanged.
+const SOIL_FERT_NOTE: Record<SoilType, string> = {
+  sandy:
+    "Sandy soil holds little water or nutrients and leaches nitrogen fast — each urea top-dress below is split into two smaller passes about a week apart, and urea should never go on just before heavy rain. Work in compost or well-rotted cow dung to build holding capacity.",
+  "sandy-loam":
+    "Sandy-loam drains quickly and loses nitrogen to leaching — urea top-dresses below are split into smaller, more frequent passes; adding organic matter improves retention.",
+  loamy:
+    "Loam holds water and nutrients well — the standard split schedule applies with no soil-specific change needed.",
+  silt:
+    "Silt can crust hard after irrigation — break the surface crust so seedlings emerge and top-dressed fertilizer reaches the roots.",
+  "silt-loam":
+    "Silt-loam holds moisture well but can crust — keep the surface open after irrigation so top-dressed nitrogen moves into the root zone.",
+  "clay-loam":
+    "Clay-loam retains nutrients well but can fix phosphorus and waterlog — place TSP near the root zone and keep the field draining so roots don't suffocate.",
+  clay:
+    "Clay holds nutrients strongly but fixes phosphorus and waterlogs easily — band TSP near the roots and ensure the field drains before top-dressing nitrogen.",
+};
+
+const isLightSoil = (soil?: SoilType) => soil === "sandy" || soil === "sandy-loam";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Fertilizer & irrigation scheduler (Tier 1).
@@ -30,10 +56,11 @@ export function generateFertilizerPlan(
   areaAcres: number,
   startDate: Date,
   weather?: WeatherReport,
+  soilType?: SoilType,
 ): FertilizerPlan {
   const area = Math.max(0.01, areaAcres);
   const f = crop.fertilizer;
-  const doses: FertilizerDose[] = [];
+  let doses: FertilizerDose[] = [];
   const splits = FERT_SPLITS[phenologyType(crop)];
 
   for (const s of splits) {
@@ -65,10 +92,66 @@ export function generateFertilizerPlan(
     }
   }
 
+  // On light (sandy) soils, split each substantial urea top-dress into two
+  // smaller passes ~1 week apart to cut leaching loss. The total nitrogen is
+  // UNCHANGED (the FRG-cited amount) — only its delivery is adapted to the soil.
+  if (isLightSoil(soilType)) {
+    doses = splitUreaForLightSoil(doses, area, weather);
+  }
+
   const irrigation = buildIrrigation(crop, startDate, weather);
   const totalFertilizerCostBdt = round0(doses.reduce((sum, d) => sum + d.costBdt, 0));
 
-  return { crop: crop.name, doses, irrigation, totalFertilizerCostBdt };
+  return {
+    crop: crop.name,
+    doses,
+    irrigation,
+    totalFertilizerCostBdt,
+    soilNote: soilType ? SOIL_FERT_NOTE[soilType] : undefined,
+  };
+}
+
+/**
+ * Replace each urea dose ≥ 15 kg/acre with two half-doses a week apart. Totals
+ * are preserved (the second half is the remainder, so rounding never leaks kg),
+ * so the plan's total cost and total nitrogen are identical to the base plan.
+ */
+function splitUreaForLightSoil(
+  doses: FertilizerDose[],
+  area: number,
+  weather?: WeatherReport,
+): FertilizerDose[] {
+  const out: FertilizerDose[] = [];
+  for (const d of doses) {
+    if (d.product !== "Urea" || d.kgPerAcre < 15) {
+      out.push(d);
+      continue;
+    }
+    const firstKgAc = round1(d.kgPerAcre / 2);
+    const secondKgAc = round1(d.kgPerAcre - firstKgAc);
+    const firstTot = round1(firstKgAc * area);
+    const secondTot = round1(secondKgAc * area);
+    const secondDate = addDays(new Date(d.targetDate + "T00:00:00Z"), 7);
+    out.push({
+      ...d,
+      kgPerAcre: firstKgAc,
+      totalKg: firstTot,
+      costBdt: round0(firstTot * PRICE.urea),
+      reasoning: d.reasoning + " Split 1 of 2 — sandy soil leaches nitrogen, so this pass is halved.",
+    });
+    out.push({
+      ...d,
+      stage: d.stage + " (2nd pass)",
+      daysAfterSowing: d.daysAfterSowing + 7,
+      targetDate: iso(secondDate),
+      kgPerAcre: secondKgAc,
+      totalKg: secondTot,
+      costBdt: round0(secondTot * PRICE.urea),
+      reasoning: "Split 2 of 2 — apply ~1 week after the first pass to keep nitrogen available on light soil.",
+      weatherAdjustment: nitrogenWeatherNote(secondDate, weather),
+    });
+  }
+  return out;
 }
 
 function nitrogenWeatherNote(target: Date, weather?: WeatherReport): string | undefined {

@@ -68,7 +68,7 @@ AgriSense persists farm memory, the bdapps operator balance and the RAG vector-i
 
 ---
 
-## 🧠 The five agentic behaviors (what judges look for)
+## 🧠 The five agentic behaviors
 
 | Behavior | How AgriSense demonstrates it |
 |---|---|
@@ -135,7 +135,7 @@ Browser (React)  ──►  /api/agent (NDJSON stream)  ──►  Agent Orchest
 
 ### Tier 2 — Ambitious ✅ implemented
 - **Plant disease detection from leaf images** — upload a photo → the vision model classifies the disease, and the result is **grounded against the KB via RAG** for cited treatment (`vision/diagnose`, **🔬 Leaf Scan** tab).
-- **Bengali interaction (low-literacy accessibility)** — an EN / বাংলা toggle; in Bengali mode the agent replies entirely in Bangla (with Bengali numerals), and a deterministic extractor parses Bengali farm details + numerals (দোআঁশ→loamy, রবি→Rabi, ২ একর→2 acres) so the profile is captured reliably.
+- **Bengali interaction (low-literacy accessibility)** — a language toggle with **EN / বাংলা / EN+বাং** (bilingual, English line then its Bangla twin); the agent replies entirely in Bangla with Bengali numerals, and a deterministic extractor parses Bengali farm details + numerals (দোআঁশ→loamy, রবি→Rabi, ২ একর→2 acres) so the profile is captured reliably. Paired with a **presentation-mode** toggle — **🌾 Farmer** (≤7 plain, jargon-free bullets at a grade-6 level) and **📋 Detailed** (full analysis, inline citations, tool list) — so the same grounded plan reaches both a smallholder farmer and a judge.
 - **Marketplace / supplier comparison** — ranked by price, delivery, distance, rating (`domain/suppliers`, mock catalog).
 - **Market price intelligence** — trend + sell-now/store/wait recommendation (`domain/market`).
 - **bdapps CaaS payment** — full sandbox checkout, operator-balance deduction, receipt (see below).
@@ -253,18 +253,6 @@ src/
   data/                      # crops, suppliers, knowledge base
 tests/                       # financial + scenario + crop-data unit tests
 ```
-
----
-
-## 🎬 4-minute demo script
-
-1. **Type the vague opener** (or click the suggestion). Watch the **profile fill 6/6** and the **Agent Trace** stack up 8 tool calls live.
-2. **Open the dashboard** — live weather for the farm, ranked crops with reasons, dated calendar with a ⚠ nitrogen-delay warning tied to a real forecast rain day, the itemized financials with ROI & break-even, fertilizer schedule, pest risk.
-3. **Open the Agent Trace tab**, expand `get_weather` and `compute_financials` — show the exact params sent and raw values returned. _"Every number is traceable to a real call."_
-4. **Ask "What if rainfall drops 30%?"** — the numbers change, not the prose.
-5. **Open the 🔬 Leaf Scan tab**, upload a diseased-leaf photo — the vision model names the disease with confidence and KB-grounded treatment.
-6. **Open the 💳 bdapps Pay tab**, click *Pay* — walk through the 5 CaaS calls (S1000), the balance deduction, and the receipt.
-7. **Refresh the page** — the farm is still remembered (persistent memory).
 
 ---
 

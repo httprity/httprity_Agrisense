@@ -261,6 +261,12 @@ function FertilizerCard({ plan }: { plan: FertilizerPlan }) {
       <SectionTitle icon="🧪">
         Fertilizer & Irrigation — {plan.crop} · total {taka(plan.totalFertilizerCostBdt)}
       </SectionTitle>
+      {plan.soilNote && (
+        <div className="mb-2 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-1.5 text-[12px] text-amber-100/90">
+          <span className="font-semibold text-amber-200">Soil-matched: </span>
+          {plan.soilNote}
+        </div>
+      )}
       <div className="space-y-1.5">
         {plan.doses.map((d, i) => (
           <div key={i} className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5">
