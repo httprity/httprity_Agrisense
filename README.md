@@ -4,6 +4,10 @@
 
 Built for the **Bdapps Agentic AI Hackathon** (IUT 12th ICT Fest, final round). AgriSense is an **agent, not a chatbot**: it holds a conversation to gather the farm's specifics, calls real external services, runs deterministic arithmetic, sequences steps across a whole season, and explains every recommendation in terms the farmer can act on and trust.
 
+### 🔗 Live demo → **https://httprity-agrisense.onrender.com**
+
+> Hosted on Render's free tier — if it's been idle it cold-starts in ~50s on the first click, then runs normally. Try the suggestion chip, then open the **🔍 Agent Trace** tab to confirm every number came from a real tool call.
+
 ---
 
 ## ✨ What it does (in one screen)
@@ -41,7 +45,7 @@ If both are set, OpenAI is used (override with `LLM_PROVIDER=gemini`). Then:
 npm run dev
 ```
 
-Open **http://localhost:3000**.
+Open **http://localhost:3000** — or skip setup entirely and use the **[live demo](https://httprity-agrisense.onrender.com)**.
 
 > **No key? It still runs.** With no provider key, AgriSense falls back to a built-in **deterministic agronomy engine** that runs the exact same real tools (weather, RAG, recommender, planner, financials, fertilizer, pests) and produces a full grounded plan. A key adds free-form conversational reasoning and image diagnosis on top. The demo never dead-ends.
 

@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "description": "AgriSense AI — an autonomous, weather-aware agricultural advisor that takes a smallholder farmer from an empty field to a costed, grounded season plan and keeps advising through harvest.",
+  "engines": {
+    "node": ">=18.17.0"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
