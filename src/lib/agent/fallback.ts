@@ -2,6 +2,7 @@ import type { AgentContext } from "./types";
 import type { TraceStep, FarmProfile } from "@/lib/types";
 import { executeTool, missingFields } from "./tools";
 import { extractProfile } from "./extract";
+import { deriveFarmerSummary } from "@/lib/presentation/modes";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Deterministic agronomy engine — the resilient fallback used when no LLM key is
@@ -140,6 +141,12 @@ function summarizeKnown(p: FarmProfile): string {
 
 // ── Compose a grounded markdown answer from the accumulated artifacts ────────
 function composeAnswer(ctx: AgentContext): string {
+  // Farmer mode gets the same seven bullets the dashboard card shows — built
+  // from the very same artifacts, just formatted for a farmer instead of a judge.
+  if (ctx.mode === "farmer") {
+    const farmer = composeFarmerAnswer(ctx);
+    if (farmer) return farmer;
+  }
   const p = ctx.profile;
   const w = ctx.weather;
   const recs = ctx.recommendations ?? [];
@@ -208,4 +215,27 @@ function composeAnswer(ctx: AgentContext): string {
 
   lines.push(`\n---\n_Every number above came from a real tool call — open the **Agent Trace** panel to verify._`);
   return lines.join("\n");
+}
+
+/** At most seven plain bullets, in the farmer's chosen language(s). */
+function composeFarmerAnswer(ctx: AgentContext): string | null {
+  const bullets = deriveFarmerSummary(ctx.artifacts as Record<string, any>);
+  if (!bullets || bullets.length === 0) return null;
+
+  const lines = bullets.map((b) => {
+    const en = `${b.icon} ${b.en}`;
+    const bn = `${b.icon} ${b.bn}`;
+    if (ctx.lang === "bn") return `- ${bn}`;
+    if (ctx.lang === "both") return `- ${en}\n  ${b.bn}`;
+    return `- ${en}`;
+  });
+
+  const ask =
+    ctx.lang === "bn"
+      ? "\n\nএর মধ্যে কোনটি নিয়ে বিস্তারিত জানতে চান?"
+      : ctx.lang === "both"
+        ? "\n\nWhich one should I explain more?\nএর মধ্যে কোনটি নিয়ে বিস্তারিত বলব?"
+        : "\n\nWhich one should I explain more?";
+
+  return lines.join("\n") + ask;
 }

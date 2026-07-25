@@ -1,6 +1,7 @@
 import type { FarmProfile } from "@/lib/types";
-import type { Lang } from "./types";
+import type { Lang, PresentationMode } from "./types";
 import { missingFields } from "./tools";
+import { languageDirective, presentationDirective } from "./presentation";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // System prompt — defines the agent's behavior. The emphasis is on the five
@@ -8,22 +9,13 @@ import { missingFields } from "./tools";
 // info, memory, and explainability.
 // ─────────────────────────────────────────────────────────────────────────────
 
-export function buildSystemPrompt(profile: FarmProfile, lang: Lang = "en"): string {
+export function buildSystemPrompt(
+  profile: FarmProfile,
+  lang: Lang = "en",
+  mode: PresentationMode = "farmer",
+): string {
   const missing = missingFields(profile);
   const today = new Date().toISOString().slice(0, 10);
-
-  const languageDirective =
-    lang === "bn"
-      ? `\n\n## Language & Bengali input
-Respond ENTIRELY in Bengali (বাংলা), in simple, warm, farmer-friendly language for a low-literacy smallholder farmer. Keep numbers, dates, ৳ amounts and units as-is; you may add the English term in parentheses for crop names, fertilizers (Urea/TSP/MOP) and pesticides. Use short headers and bold key numbers.
-
-The farmer usually writes in Bengali. ALWAYS extract the details they DID state first by calling update_farm_profile — translate Bengali values and Bengali numerals to the tool's English enum values / numbers, then ask (in Bengali) only for what is still missing:
-- soil (মাটি): বেলে=sandy, দোআঁশ=loamy, এঁটেল/কাদা=clay, পলি=silt, বেলে-দোআঁশ=sandy-loam, এঁটেল-দোআঁশ=clay-loam
-- water (সেচ/পানি): বৃষ্টিনির্ভর=rainfed, সীমিত=limited, মাঝারি=moderate, পর্যাপ্ত/প্রচুর=abundant
-- season (মৌসুম): রবি/শীতকাল=Rabi (winter / dry); খরিফ-১/আউশ=Kharif-1 (Aus / pre-monsoon); খরিফ-২/আমন=Kharif-2 (Aman / monsoon)
-- numerals: ০১২৩৪৫৬৭৮৯ → 0123456789 (e.g. ২ একর = 2 acres, ৪০০০০ টাকা = 40000 BDT); একর=acre, বিঘা=bigha (1 bigha ≈ 0.33 acre)
-- location: pass the Bengali/English place name as-is (e.g. বগুড়া → "Bogura").`
-      : "";
 
   const known: string[] = [];
   if (profile.farmerName) known.push(`Farmer: ${profile.farmerName}`);
@@ -55,6 +47,7 @@ ${missing.length ? `\n**Still missing (required):** ${missing.join(", ")}` : "\n
 ## Style
 - Be concise, warm and practical. Write for a farmer, not a specialist.
 - Do NOT dump raw JSON. Summarize tool results in plain language with the key numbers and the reasoning.
-- Use short headers, bullet points and bold numbers. Always end with a clear next step or a question.
-- After computing financials, always state net profit, ROI and break-even in one line.${languageDirective}`;
+- Always end with a clear next step or a question.
+
+The rules below control PRESENTATION only. They never change which tools you call or which numbers you use — those are the same in every mode.${presentationDirective(mode)}${languageDirective(lang)}`;
 }

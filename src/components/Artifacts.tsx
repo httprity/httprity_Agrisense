@@ -11,6 +11,8 @@ import type {
   MarketIntel,
   SupplierMatch,
 } from "@/lib/types";
+import { showsAnalytics, type Lang, type PresentationMode } from "@/lib/presentation/modes";
+import FarmerSummary from "./FarmerSummary";
 
 export const taka = (n: number) => "৳" + Math.round(n).toLocaleString("en-IN");
 
@@ -409,17 +411,29 @@ function RetrievalCard({ r }: { r: any }) {
 }
 
 // ── Dashboard composer ───────────────────────────────────────────────────────
-export default function Dashboard({ artifacts }: { artifacts: Record<string, any> }) {
+// The cards themselves are mode-independent — `mode` only decides which of them
+// a farmer sees. No card recomputes anything; they all render stored artifacts.
+export default function Dashboard({
+  artifacts,
+  mode = "detailed",
+  lang = "en",
+}: {
+  artifacts: Record<string, any>;
+  mode?: PresentationMode;
+  lang?: Lang;
+}) {
   const has = (k: string) => artifacts[k] != null;
   const empty = Object.keys(artifacts).length === 0;
+  const analytics = showsAnalytics(mode);
 
   if (empty) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-slate-400">
         <div className="text-5xl">🌱</div>
         <div className="max-w-sm text-sm">
-          Your farm dashboard will fill in here as the agent works — live weather, ranked crops, a dated calendar,
-          costed finances, fertilizer schedule, pest risk and more.
+          {mode === "farmer"
+            ? "Tell me about your farm and your plan will appear here — what to grow, what it costs, when to harvest and what to do first."
+            : "Your farm dashboard will fill in here as the agent works — live weather, ranked crops, a dated calendar, costed finances, fertilizer schedule, pest risk and more."}
         </div>
       </div>
     );
@@ -427,16 +441,23 @@ export default function Dashboard({ artifacts }: { artifacts: Record<string, any
 
   return (
     <div className="space-y-3">
+      {/* Farmer mode leads with the seven-point summary and hides the dense
+          analytic cards; the farmer still gets weather and the calendar. */}
+      {mode === "farmer" && <FarmerSummary artifacts={artifacts} lang={lang} />}
       {has("weather") && <WeatherCard w={artifacts.weather} />}
-      {has("recommendations") && <CropCards recs={artifacts.recommendations} selectedId={artifacts.selectedCropId} />}
-      {has("financials") && <FinancialCard fin={artifacts.financials} />}
+      {analytics && has("recommendations") && (
+        <CropCards recs={artifacts.recommendations} selectedId={artifacts.selectedCropId} />
+      )}
+      {analytics && has("financials") && <FinancialCard fin={artifacts.financials} />}
       {has("seasonPlan") && <SeasonPlanCard plan={artifacts.seasonPlan} />}
-      {has("fertilizer") && <FertilizerCard plan={artifacts.fertilizer} />}
-      {has("pests") && <PestCard pests={artifacts.pests} />}
+      {analytics && has("fertilizer") && <FertilizerCard plan={artifacts.fertilizer} />}
+      {analytics && has("pests") && <PestCard pests={artifacts.pests} />}
+      {/* Scenario / market / supplier cards answer something the farmer asked
+          for directly, so they stay visible in every mode. */}
       {has("scenario") && <ScenarioCard sc={artifacts.scenario} />}
       {has("market") && <MarketCard mk={artifacts.market} />}
       {has("suppliers") && <SupplierCard sm={artifacts.suppliers} />}
-      {has("retrieval") && <RetrievalCard r={artifacts.retrieval} />}
+      {analytics && has("retrieval") && <RetrievalCard r={artifacts.retrieval} />}
     </div>
   );
 }

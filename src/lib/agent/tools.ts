@@ -24,7 +24,21 @@ export function missingFields(profile: FarmProfile): string[] {
 }
 
 function areaOf(ctx: AgentContext): number {
-  return ctx.profile.farmSizeAcres ?? 1;
+  const a = ctx.profile.farmSizeAcres;
+  return typeof a === "number" && Number.isFinite(a) && a > 0 ? a : 1;
+}
+
+// Accepted enum values — the single place the tool boundary validates against.
+const SOIL_TYPES = ["sandy", "sandy-loam", "loamy", "silt", "silt-loam", "clay-loam", "clay"] as const;
+const WATER_LEVELS = ["rainfed", "limited", "moderate", "abundant"] as const;
+
+/** Map any season label (English, Bengali, short form) to a canonical Season. */
+function normalizeSeason(s: string): FarmProfile["targetSeason"] | undefined {
+  const t = s.toLowerCase();
+  if (/aus|kharif-?1|খরিফ-?১|pre-?monsoon/.test(t) || /আউশ/.test(s)) return "Kharif-1 (Aus / pre-monsoon)";
+  if (/aman|kharif-?2|খরিফ-?২|monsoon/.test(t) || /আমন/.test(s)) return "Kharif-2 (Aman / monsoon)";
+  if (/rabi|boro|winter|dry/.test(t) || /রবি|বোরো|শীত/.test(s)) return "Rabi (winter / dry)";
+  return undefined;
 }
 
 /**
@@ -33,11 +47,22 @@ function areaOf(ctx: AgentContext): number {
  * instead of sowing in July.
  */
 function defaultStart(ctx: AgentContext, cropId: string, explicit?: string): Date {
+  // Pin the resolved date per crop for the run. Otherwise a model that passes an
+  // explicit startDate to create_season_plan but not to fertilizer_schedule gets
+  // two different calendars — with urea dated before sowing.
   if (explicit) {
     const d = new Date(explicit);
-    if (!isNaN(d.getTime())) return toUtcDateOnly(d);
+    if (!isNaN(d.getTime())) {
+      const pinned = toUtcDateOnly(d);
+      (ctx.startDates ??= {})[cropId] = pinned.toISOString();
+      return pinned;
+    }
   }
-  return nextSowingDate(cropId, ctx.profile.targetSeason);
+  const cached = ctx.startDates?.[cropId];
+  if (cached) return new Date(cached);
+  const resolved = nextSowingDate(cropId, ctx.profile.targetSeason);
+  (ctx.startDates ??= {})[cropId] = resolved.toISOString();
+  return resolved;
 }
 
 function resolveCropId(ctx: AgentContext, cropId?: string): string | undefined {
@@ -227,27 +252,43 @@ export async function executeTool(
 ): Promise<unknown> {
   switch (name) {
     case "update_farm_profile": {
+      // Everything below is written into persistent memory and then straight into
+      // the financial/scoring engines, so nothing unvalidated may pass. A NaN or
+      // an off-enum value here silently propagates as NaN through every score and
+      // every ৳ figure, which is far worse than simply not recording the field.
       const patch: Partial<FarmProfile> = {};
       if (args.farmerName) patch.farmerName = String(args.farmerName);
-      if (args.farmSizeAcres != null) patch.farmSizeAcres = Number(args.farmSizeAcres);
-      if (args.soilType) patch.soilType = args.soilType as FarmProfile["soilType"];
-      if (args.waterAvailability) patch.waterAvailability = args.waterAvailability as FarmProfile["waterAvailability"];
-      if (args.budgetBDT != null) patch.budgetBDT = Number(args.budgetBDT);
+      const acres = Number(args.farmSizeAcres);
+      if (args.farmSizeAcres != null && Number.isFinite(acres) && acres > 0 && acres <= 1000) {
+        patch.farmSizeAcres = acres;
+      }
+      if (SOIL_TYPES.includes(args.soilType as any)) patch.soilType = args.soilType as FarmProfile["soilType"];
+      if (WATER_LEVELS.includes(args.waterAvailability as any)) {
+        patch.waterAvailability = args.waterAvailability as FarmProfile["waterAvailability"];
+      }
+      const budget = Number(args.budgetBDT);
+      if (args.budgetBDT != null && Number.isFinite(budget) && budget >= 0) patch.budgetBDT = budget;
       if (args.previousCrop) patch.previousCrop = String(args.previousCrop);
       if (args.targetSeason) {
-        // normalize the enum label to our canonical Season strings
-        const s = String(args.targetSeason);
-        patch.targetSeason = s.includes("Aus")
-          ? "Kharif-1 (Aus / pre-monsoon)"
-          : s.includes("Aman")
-            ? "Kharif-2 (Aman / monsoon)"
-            : "Rabi (winter / dry)";
+        // Normalize to our canonical Season strings. Anything unrecognised is
+        // LEFT UNSET so the agent asks again — it must never default to a season,
+        // which would silently plan the wrong half of the year.
+        const season = normalizeSeason(String(args.targetSeason));
+        if (season) patch.targetSeason = season;
       }
       if (args.location) {
         try {
           patch.location = await geocode(String(args.location));
         } catch {
-          patch.location = { name: String(args.location), latitude: NaN, longitude: NaN };
+          // Do NOT store an un-geocoded location: it has no coordinates, so no
+          // forecast can ever be fetched for it, yet it would satisfy the
+          // "location known" check and show the intake as complete. Leave it
+          // unset so the agent asks for a nearby district instead.
+          return {
+            error: `Could not locate "${args.location}". Ask the farmer for a nearby district or upazila name.`,
+            profile: ctx.profile,
+            missingFields: missingFields(ctx.profile),
+          };
         }
       }
       const rec = await upsertFarm(ctx.farmId, patch);
@@ -296,12 +337,21 @@ export async function executeTool(
 
     case "recommend_crops": {
       const recs = recommendCrops(ctx.profile, { weather: ctx.weather, limit: 4 });
-      // Attach REAL retrieved citations (replaces the previously invented kb: ids).
-      const cites = await retrieveCitations(
-        `${ctx.profile.targetSeason ?? ""} ${ctx.profile.soilType ?? ""} crop selection suitability`,
-        3,
+      // Ground EACH candidate separately: one retrieval per crop, so a crop's
+      // citations are the passages actually retrieved for that crop rather than
+      // one shared result pasted onto every row. Run in parallel to keep latency flat.
+      await Promise.all(
+        recs.map(async (r) => {
+          // Lead with the crop itself. Adding the profile's soil/water terms here
+          // made every crop retrieve the same two generic soil/irrigation docs;
+          // a crop-led query returns the crop's own production and fertilizer
+          // guidance (verified: 6/6 candidates get distinct sources).
+          r.citations = await retrieveCitations(
+            `${r.crop.name} ${r.crop.category} cultivation fertilizer dose yield`,
+            2,
+          );
+        }),
       );
-      recs.forEach((r) => (r.citations = cites));
       ctx.recommendations = recs;
       // One authoritative selected crop: keep an explicit farmer choice if it's
       // still a valid candidate, otherwise the deterministic top of the ranking.

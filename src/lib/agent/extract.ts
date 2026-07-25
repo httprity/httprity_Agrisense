@@ -39,16 +39,26 @@ export function extractProfile(message: string): Partial<FarmProfile> {
   const patch: any = {};
 
   // ── Farm size (acre / bigha, English or Bengali unit) ──
-  const acre = m.match(/(\d+(?:\.\d+)?)\s*(acre|একর)/);
-  const bigha = m.match(/(\d+(?:\.\d+)?)\s*(bigha|বিঘা)/);
-  if (acre) patch.farmSizeAcres = parseFloat(acre[1]);
-  else if (bigha) patch.farmSizeAcres = Math.round(parseFloat(bigha[1]) * 0.33 * 100) / 100;
+  // The lookbehind stops "-5 acres" being read as a positive 5.
+  const acre = m.match(/(?<!-)(\d+(?:\.\d+)?)\s*(acre|একর)/);
+  const bigha = m.match(/(?<!-)(\d+(?:\.\d+)?)\s*(bigha|বিঘা)/);
+  const acres = acre
+    ? parseFloat(acre[1])
+    : bigha
+      ? Math.round(parseFloat(bigha[1]) * 0.33 * 100) / 100
+      : NaN;
+  // Ignore absurd or unparseable areas rather than planning a 999,999-acre farm.
+  if (Number.isFinite(acres) && acres > 0 && acres <= 1000) patch.farmSizeAcres = acres;
 
   // ── Budget ──
+  // The capture MUST start with a digit. A bare `[\d,]+` also matches the comma
+  // in "…65000 taka, Aman season", which parses to NaN and silently poisons the
+  // whole profile (NaN budget ⇒ NaN suitability scores ⇒ ranking collapses).
   const budget =
-    m.match(/(?:৳|tk|taka|bdt|টাকা)\s*([\d,]+)/) ||
-    m.match(/([\d,]{3,})\s*(?:৳|taka|tk|bdt|টাকা)/);
-  if (budget) patch.budgetBDT = parseInt(budget[1].replace(/,/g, ""), 10);
+    m.match(/(?:৳|tk|taka|bdt|টাকা)\s*(\d[\d,]*)/) ||
+    m.match(/(\d[\d,]{2,})\s*(?:৳|taka|tk|bdt|টাকা)/);
+  const budgetValue = budget ? parseInt(budget[1].replace(/,/g, ""), 10) : NaN;
+  if (Number.isFinite(budgetValue) && budgetValue > 0) patch.budgetBDT = budgetValue;
 
   // ── Soil ──
   if (/\bsandy[-\s]?loam|বেলে[\s-]?দোআঁশ/.test(raw) || /\bsandy[-\s]?loam/.test(m)) patch.soilType = "sandy-loam";

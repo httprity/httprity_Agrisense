@@ -134,8 +134,12 @@ function scoreCrop(
 
   // ── Water (15) — rainfall supplements irrigation ──
   let waterPts = 8; // neutral when unknown
-  if (profile.waterAvailability) {
-    const baseRank = { rainfed: 0, limited: 1, moderate: 2, abundant: 3 }[profile.waterAvailability];
+  const WATER_RANK: Record<string, number> = { rainfed: 0, limited: 1, moderate: 2, abundant: 3 };
+  // An unrecognised value scores neutral rather than NaN. Without this, one
+  // off-enum string makes every crop's score NaN, which collapses the sort
+  // comparator and silently returns an unranked list.
+  if (profile.waterAvailability && WATER_RANK[profile.waterAvailability] != null) {
+    const baseRank = WATER_RANK[profile.waterAvailability];
     // Seasonal/forecast rainfall raises the effective supply — a rainfed farm in
     // the monsoon is NOT the same as a rainfed farm in the dry winter.
     const rainBonus = climate && climate.weeklyRainMm >= 25 ? 1 : 0;

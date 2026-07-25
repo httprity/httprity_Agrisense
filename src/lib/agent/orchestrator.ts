@@ -3,6 +3,7 @@ import type { TraceStep, ChatMessage } from "@/lib/types";
 import type { NeutralMsg } from "@/lib/llm/shared";
 import { llmChat, llmConfigured } from "@/lib/llm/provider";
 import { buildSystemPrompt } from "./prompts";
+import { synthesisDirective } from "./presentation";
 import { TOOLS, executeTool, missingFields } from "./tools";
 import { getFarm, upsertFarm, appendMessages, saveArtifacts } from "@/lib/memory/store";
 import { CROPS } from "@/data/crops";
@@ -20,6 +21,7 @@ export async function runAgent(input: AgentInput, emit: (e: AgentEvent) => void)
     farmId,
     runId: "r" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
     lang: input.lang ?? "en",
+    mode: input.mode ?? "farmer",
     profile: rec.profile,
     artifacts: {},
     trace: [],
@@ -134,7 +136,7 @@ async function toolLoop(
 ): Promise<string> {
   let finalText = "";
   for (let i = 0; i < MAX_ITERATIONS; i++) {
-    const system = buildSystemPrompt(ctx.profile, ctx.lang) + systemSuffix;
+    const system = buildSystemPrompt(ctx.profile, ctx.lang, ctx.mode) + systemSuffix;
     const t0 = Date.now();
     const res = await llmChat(system, messages, tools, 0.3);
     trace(ctx, {
@@ -242,10 +244,9 @@ async function synthesize(ctx: AgentContext, userMessage: string): Promise<strin
   const pin = selected
     ? `\n\n## Authoritative selected crop\nThe selected crop is **${selected.name}** and the entire plan below (calendar, financials, fertilizer, pests) is computed for it. Your answer MUST present ${selected.name} as the recommendation — do NOT switch to or promote any other crop as the primary choice, even if another candidate shows higher profit; the ranking already weighed profit against suitability and risk. You may mention runners-up only as alternatives.\nAll cost/revenue/profit figures in the results are TOTALS for the whole ${area}-acre plot — never describe them as "per acre" unless a line is explicitly labelled per-acre.`
     : "";
-  const system =
-    buildSystemPrompt(ctx.profile, ctx.lang) +
-    `\n\n## Synthesis task\nThe required tools have ALREADY run and their real outputs are given below. Write the farmer-facing answer now — do NOT call tools. Ground every claim in these results, cite the knowledge-base sources by name, and name the specific farm inputs behind each recommendation. Use ONLY the exact numbers from the results — never invent or recompute figures. Always state net profit, ROI and break-even in one line. If the results include a scenario, market or supplier block, address the farmer's question using it. Be concise, warm and practical; use short headers and bold numbers.` +
-    pin;
+  // The digest below is identical in every presentation mode — only the writing
+  // instructions differ, so the same computed numbers reach the farmer either way.
+  const system = buildSystemPrompt(ctx.profile, ctx.lang, ctx.mode) + synthesisDirective(ctx.mode) + pin;
   const t0 = Date.now();
   const res = await llmChat(
     system,
@@ -274,6 +275,14 @@ function buildDigest(ctx: AgentContext): string {
     const w = a.weather;
     parts.push(
       `WEATHER (${w.source}): now ${w.current.temperatureC}°C; next 7d ${w.summary.totalRainMm7d}mm rain, ${w.summary.avgTMinC}-${w.summary.avgTMaxC}°C; heavy-rain days: ${w.summary.heavyRainDays.join(", ") || "none"}.`,
+    );
+  } else {
+    // No live forecast this run (lookup failed, or planting is beyond the
+    // forecast horizon). The advice below rests on long-term seasonal norms, and
+    // the farmer must be told that — presenting a norm as a forecast would be a
+    // fabricated forecast, which the brief forbids.
+    parts.push(
+      `WEATHER: **NO LIVE FORECAST AVAILABLE this run.** Every temperature/rainfall figure below comes from long-term SEASONAL NORMS, not a forecast. You MUST say so explicitly in your answer — e.g. "I could not reach the live weather service, so this uses typical ${ctx.profile.targetSeason ?? "season"} weather" — and you must NOT describe any number as a forecast, as "expected this week", or as what the weather "will" do.`,
     );
   }
   if (a.retrieval) {

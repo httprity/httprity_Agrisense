@@ -52,7 +52,9 @@ function computeCore(
   areaAcres: number,
   opts: FinancialOptions = {},
 ): FinancialProjection {
-  const area = Math.max(0.01, areaAcres);
+  // Guard NaN explicitly: Math.max(0.01, NaN) is NaN, which would turn every
+  // figure in the projection into NaN rather than failing loudly.
+  const area = Number.isFinite(areaAcres) ? Math.max(0.01, areaAcres) : 1;
   const costFactor = opts.costFactor ?? 1;
   const yieldFactor = opts.yieldFactor ?? 1;
   const priceFactor = opts.priceFactor ?? 1;

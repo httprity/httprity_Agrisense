@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { activeProvider, chatModelName, visionInfo, llmConfigured } from "@/lib/llm/provider";
 import { ragStatus } from "@/lib/rag/retriever";
+import { bdappsMode } from "@/lib/bdapps/client";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,7 +26,9 @@ export async function GET() {
       mode: rag.semantic ? "hybrid (BM25 + embeddings)" : "lexical (BM25)",
     },
     weather: { provider: "Open-Meteo", keyRequired: false },
-    bdapps: { mode: process.env.BDAPPS_MODE || "simulator" },
+    // bdappsMode() reports "live" only when credentials are actually configured,
+    // so a half-set BDAPPS_MODE can never make the banner claim a live gateway.
+    bdapps: { mode: bdappsMode() },
     vision: { available: vision.available, model: vision.available ? `${vision.provider}:${vision.model}` : null },
   });
 }

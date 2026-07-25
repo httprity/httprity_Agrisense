@@ -9,13 +9,17 @@ import type {
   PestRisk,
 } from "@/lib/types";
 
-export type Lang = "en" | "bn";
+import type { Lang, PresentationMode } from "@/lib/presentation/modes";
+
+export type { Lang, PresentationMode };
 
 // Mutable per-request working context shared across tool calls.
 export interface AgentContext {
   farmId: string;
   runId: string;
   lang: Lang;
+  /** Presentation only — never affects which tools run or what they compute. */
+  mode: PresentationMode;
   profile: FarmProfile;
   weather?: WeatherReport;
   recommendations?: CropRecommendation[];
@@ -25,6 +29,9 @@ export interface AgentContext {
   fertilizer?: FertilizerPlan;
   pests?: PestRisk[];
   artifacts: Record<string, unknown>;
+  /** Sowing date pinned per crop, so the calendar and the fertilizer schedule
+   *  can never be generated from two different start dates within one run. */
+  startDates?: Record<string, string>;
   trace: TraceStep[];
   emit: (event: AgentEvent) => void;
   traceIndex: number;
@@ -43,4 +50,5 @@ export interface AgentInput {
   farmId: string;
   message: string;
   lang?: Lang;
+  mode?: PresentationMode;
 }

@@ -14,6 +14,8 @@ export async function POST(req: Request) {
   if (items.length === 0) {
     return NextResponse.json({ success: false, error: "No items to purchase." }, { status: 400 });
   }
-  const result = await runCheckout({ items, subscriberId: body.subscriberId });
+  // `otp` is only used in live mode, where the code arrives by SMS instead of
+  // being delivered internally by the simulator.
+  const result = await runCheckout({ items, subscriberId: body.subscriberId, otp: body.otp });
   return NextResponse.json(result);
 }

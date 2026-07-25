@@ -22,19 +22,28 @@ export const STATUS = {
   INVALID_REQUEST: "E1312", // mandatory field missing / bad format
   INSUFFICIENT_BALANCE: "E1326",
   CHARGING_ERROR: "E1308",
+  INVALID_ADDRESS: "E1325", // address format invalid — expected "tel:8801812345678"
   INVALID_OTP: "E1850",
   OTP_EXPIRED: "E1851",
   OTP_MAX_ATTEMPTS: "E1852",
   SYSTEM_ERROR: "E1601",
-  // Retry-able per the bdapps spec (Appendix A, "Error Codes (Retry-able)")
+  // Listed under "Error Codes (Retry-able)" in Appendix A
   THROTTLED: "E1318", // transaction limit per second exceeded
   DELIVERY_FAILED: "E1602", // message delivery failed, please retry
   TEMP_SYSTEM_ERROR: "E1603", // temporary system error
 } as const;
 
 /**
- * Codes the bdapps spec marks retry-able. The client retries these ONCE with a
- * short backoff; everything else is treated as terminal.
+ * The TRANSIENT subset of Appendix A's retry-able block — the only codes where
+ * repeating the identical request can plausibly succeed. The client retries
+ * these ONCE with a short backoff; everything else is treated as terminal.
+ *
+ * Appendix A groups E1319 (daily transaction limit exceeded), E1326
+ * (insufficient balance) and E1850/E1851/E1852 (OTP invalid/expired/max
+ * attempts) under the same "Retry-able" heading, but none of them clear on an
+ * immediate retry — they need a new day, a topped-up account or a fresh OTP.
+ * Retrying them would burn the subscriber's remaining OTP attempts, so they are
+ * deliberately excluded here.
  */
 export const RETRYABLE_CODES: ReadonlySet<string> = new Set([
   STATUS.THROTTLED,
@@ -48,6 +57,7 @@ const STATUS_DETAIL: Record<string, string> = {
   E1312: "Request is invalid. A mandatory field is missing or malformed.",
   E1326: "Insufficient balance.",
   E1308: "Permanent charging error.",
+  E1325: 'Format of the address is invalid. Expected format is "tel:8801812345678"',
   E1850: "Invalid OTP",
   E1851: "OTP request has expired",
   E1852: "Maximum number of OTP attempts reached",
@@ -142,10 +152,29 @@ async function saveState(s: SimState): Promise<void> {
   await writeJson(STATE_FILE, s);
 }
 
-function normalizeMsisdn(id?: string): string {
+/**
+ * Normalize and validate a bdapps subscriberId.
+ *
+ * Accepts 01XXXXXXXXX, 8801XXXXXXXXX or 881XXXXXXXXX — with or without the
+ * "tel:" prefix and any separators — then checks it against the Bangladesh
+ * operator-prefix rule ^01[3-9][0-9]{8}$. This mirrors the normalization in the
+ * official bdapps PHP reference backend (check_subscription.php / send_otp.php).
+ *
+ * Returns the canonical "tel:88…" form, or null when the address is not a valid
+ * BD MSISDN — callers answer with E1325 per Appendix A.
+ */
+function normalizeMsisdn(id?: string): string | null {
   if (!id) return DEFAULT_MSISDN;
-  const digits = id.replace(/[^0-9]/g, "");
-  return `tel:${digits}`;
+  let digits = id.replace(/[^0-9]/g, "");
+  if (digits.startsWith("880") && digits.length === 13) digits = "0" + digits.slice(3);
+  else if (digits.startsWith("88") && digits.length === 12) digits = "0" + digits.slice(2);
+  if (!/^01[3-9][0-9]{8}$/.test(digits)) return null;
+  return `tel:88${digits}`;
+}
+
+/** E1325 response body, returned when subscriberId fails validation. */
+function invalidAddress() {
+  return { statusCode: STATUS.INVALID_ADDRESS, statusDetail: detail(STATUS.INVALID_ADDRESS) };
 }
 
 function authOk(applicationId?: string, password?: string): boolean {
@@ -181,8 +210,10 @@ async function getOrCreateSubscriber(state: SimState, msisdn: string): Promise<S
 export async function queryBalance(req: any) {
   if (!authOk(req.applicationId, req.password))
     return { statusCode: STATUS.AUTH_FAILED, statusDetail: detail(STATUS.AUTH_FAILED) };
+  const msisdn = normalizeMsisdn(req.subscriberId);
+  if (!msisdn) return invalidAddress();
   const state = await loadState();
-  const sub = await getOrCreateSubscriber(state, normalizeMsisdn(req.subscriberId));
+  const sub = await getOrCreateSubscriber(state, msisdn);
   await saveState(state);
   return {
     statusCode: STATUS.SUCCESS,
@@ -197,6 +228,7 @@ export async function queryBalance(req: any) {
 export async function listPaymentInstruments(req: any) {
   if (!authOk(req.applicationId, req.password))
     return { statusCode: STATUS.AUTH_FAILED, statusDetail: detail(STATUS.AUTH_FAILED) };
+  if (!normalizeMsisdn(req.subscriberId)) return invalidAddress();
   const fault = takeFault("list/pi");
   if (fault) return { statusCode: fault, statusDetail: detail(fault) };
   return {
@@ -210,8 +242,9 @@ export async function listPaymentInstruments(req: any) {
 export async function requestOtp(req: any) {
   if (!authOk(req.applicationId, req.password))
     return { statusCode: STATUS.AUTH_FAILED, statusDetail: detail(STATUS.AUTH_FAILED) };
-  const state = await loadState();
   const msisdn = normalizeMsisdn(req.subscriberId);
+  if (!msisdn) return invalidAddress();
+  const state = await loadState();
   await getOrCreateSubscriber(state, msisdn);
   const referenceNo = randomDigits(15);
   const otp = randomDigits(6);
@@ -270,11 +303,13 @@ export async function directDebit(req: any) {
     return { statusCode: STATUS.INVALID_REQUEST, statusDetail: detail(STATUS.INVALID_REQUEST) };
   }
 
+  const msisdn = normalizeMsisdn(req.subscriberId);
+  if (!msisdn) return { ...invalidAddress(), externalTrxId: req.externalTrxId };
+
   const fault = takeFault("direct/debit");
   if (fault) return { statusCode: fault, statusDetail: detail(fault), externalTrxId: req.externalTrxId };
 
   const state = await loadState();
-  const msisdn = normalizeMsisdn(req.subscriberId);
   const sub = await getOrCreateSubscriber(state, msisdn);
 
   // Idempotency: same externalTrxId returns the original result.

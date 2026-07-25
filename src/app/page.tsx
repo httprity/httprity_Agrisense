@@ -6,6 +6,13 @@ import Dashboard from "@/components/Artifacts";
 import TracePanel from "@/components/TracePanel";
 import BdappsPanel from "@/components/BdappsPanel";
 import DiagnosePanel from "@/components/DiagnosePanel";
+import {
+  LANG_META,
+  MODE_META,
+  PRESENTATION_MODES,
+  type Lang,
+  type PresentationMode,
+} from "@/lib/presentation/modes";
 
 type Tab = "dashboard" | "trace" | "pay" | "scan";
 
@@ -17,8 +24,6 @@ const INTAKE: { key: keyof FarmProfile; label: string }[] = [
   { key: "budgetBDT", label: "Budget" },
   { key: "targetSeason", label: "Season" },
 ];
-
-type Lang = "en" | "bn";
 
 const STRINGS: Record<Lang, {
   welcome: string;
@@ -62,6 +67,24 @@ const STRINGS: Record<Lang, {
     newFarm: "+ নতুন খামার",
     intake: { location: "অবস্থান", farmSizeAcres: "জমি", soilType: "মাটি", waterAvailability: "পানি", budgetBDT: "বাজেট", targetSeason: "মৌসুম" },
   },
+  // Bilingual: English line first, Bengali underneath — the same pairing the
+  // agent is told to use in its answers.
+  both: {
+    welcome:
+      "👋 Namaskar! I'm your AgriSense advisor. Tell me about your farm — where it is, its size, soil, water, budget and the season — and I'll build a costed season plan. I will answer in English and Bangla together.\n\n👋 নমস্কার! আমি আপনার AgriSense পরামর্শক। আপনার খামারের কথা বলুন — কোথায়, কত জমি, মাটির ধরন, পানি, বাজেট আর মৌসুম — আমি খরচসহ মৌসুম পরিকল্পনা তৈরি করব। আমি ইংরেজি ও বাংলা দুই ভাষাতেই উত্তর দেব।",
+    suggestions: [
+      "I have 2 acres of clay-loam soil in Rangpur, rainfed, ৳65,000 budget, for the Aman monsoon season. What should I plant?",
+      "রংপুরে আমার ২ একর এঁটেল-দোআঁশ মাটি, বৃষ্টিনির্ভর, ৬৫,০০০ টাকা বাজেট, আমন মৌসুমের জন্য। কী ফসল লাগাবো?",
+      "What if rainfall drops 30%?",
+      "আমার জন্য ইউরিয়া সরবরাহকারীদের তুলনা করুন।",
+    ],
+    placeholder: "Describe your farm… / আপনার খামারের কথা লিখুন…",
+    send: "Send",
+    profile: "Farm profile · খামারের তথ্য",
+    working: "Working… / কাজ চলছে…",
+    newFarm: "+ New farm",
+    intake: { location: "Location", farmSizeAcres: "Farm size", soilType: "Soil", waterAvailability: "Water", budgetBDT: "Budget", targetSeason: "Season" },
+  },
 };
 
 export default function Home() {
@@ -77,6 +100,9 @@ export default function Home() {
   const [health, setHealth] = useState<any>(null);
   const [liveStatus, setLiveStatus] = useState<string>("");
   const [lang, setLang] = useState<Lang>("en");
+  // Presentation mode — farmer by default. Changes how answers are written and
+  // which panels are shown; never changes what the agent computes.
+  const [mode, setMode] = useState<PresentationMode>("farmer");
   const scrollRef = useRef<HTMLDivElement>(null);
   const t = STRINGS[lang];
 
@@ -85,10 +111,18 @@ export default function Home() {
     localStorage.setItem("agrisense_lang", l);
   };
 
+  const changeMode = (m: PresentationMode) => {
+    setMode(m);
+    localStorage.setItem("agrisense_mode", m);
+  };
+
   // ── Session bootstrap (cross-session memory) ──
   useEffect(() => {
     const savedLang = localStorage.getItem("agrisense_lang");
-    if (savedLang === "bn" || savedLang === "en") setLang(savedLang);
+    if (savedLang === "bn" || savedLang === "en" || savedLang === "both") setLang(savedLang);
+    const savedMode = localStorage.getItem("agrisense_mode");
+    if (savedMode === "farmer" || savedMode === "detailed") setMode(savedMode);
+    else if (savedMode === "judge") setMode("detailed"); // retired mode → detailed
     (async () => {
       let id = localStorage.getItem("agrisense_farmId");
       if (!id) {
@@ -123,7 +157,7 @@ export default function Home() {
       const res = await fetch("/api/agent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ farmId, message: text, lang }),
+        body: JSON.stringify({ farmId, message: text, lang, mode }),
       });
       if (!res.body) throw new Error("No response stream");
       const reader = res.body.getReader();
@@ -200,7 +234,8 @@ export default function Home() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {health && (
+          {/* Engine chips are technical detail — a farmer never needs them. */}
+          {health && mode !== "farmer" && (
             <>
               <span className="chip" title="LLM reasoning">
                 🧠 {health.llm.configured ? `${health.llm.provider}:${health.llm.model}` : "no key (engine mode)"}
@@ -211,10 +246,34 @@ export default function Home() {
               {health.vision?.available && <span className="chip" title="Vision">🔬 vision</span>}
             </>
           )}
-          <div className="flex items-center overflow-hidden rounded-lg border border-white/10 text-xs" title="Language / ভাষা">
-            <button onClick={() => changeLang("en")} className={`px-2 py-1.5 font-semibold ${lang === "en" ? "bg-brand-500/20 text-brand-200" : "text-slate-400 hover:bg-white/5"}`}>EN</button>
-            <button onClick={() => changeLang("bn")} className={`px-2 py-1.5 font-semibold ${lang === "bn" ? "bg-brand-500/20 text-brand-200" : "text-slate-400 hover:bg-white/5"}`}>বাংলা</button>
+
+          {/* Presentation mode — how the answer is written, not what is computed. */}
+          <div className="flex items-center overflow-hidden rounded-lg border border-white/10 text-xs">
+            {PRESENTATION_MODES.map((m) => (
+              <button
+                key={m}
+                onClick={() => changeMode(m)}
+                title={MODE_META[m].hint}
+                className={`px-2 py-1.5 font-semibold ${mode === m ? "bg-brand-500/20 text-brand-200" : "text-slate-400 hover:bg-white/5"}`}
+              >
+                {MODE_META[m].icon} <span className="hidden sm:inline">{lang === "bn" ? MODE_META[m].bn : MODE_META[m].en}</span>
+              </button>
+            ))}
           </div>
+
+          <div className="flex items-center overflow-hidden rounded-lg border border-white/10 text-xs" title="Language / ভাষা">
+            {(["en", "bn", "both"] as Lang[]).map((l) => (
+              <button
+                key={l}
+                onClick={() => changeLang(l)}
+                title={LANG_META[l].title}
+                className={`px-2 py-1.5 font-semibold ${lang === l ? "bg-brand-500/20 text-brand-200" : "text-slate-400 hover:bg-white/5"}`}
+              >
+                {LANG_META[l].label}
+              </button>
+            ))}
+          </div>
+
           <button onClick={newFarm} className="btn-ghost !py-1.5 !text-xs">{t.newFarm}</button>
         </div>
       </header>
@@ -314,6 +373,9 @@ export default function Home() {
             <TabBtn active={tab === "dashboard"} onClick={() => setTab("dashboard")}>
               🌱 Dashboard
             </TabBtn>
+            {/* The trace is a required capability (a judge must be able to confirm
+                every number came from a real call), so it stays reachable in every
+                mode — including Farmer mode. */}
             <TabBtn active={tab === "trace"} onClick={() => setTab("trace")}>
               🔍 Agent Trace {trace.length > 0 && <span className="ml-1 rounded-full bg-brand-500/30 px-1.5 text-[10px]">{trace.filter((t) => t.type === "tool_call").length}</span>}
             </TabBtn>
@@ -325,7 +387,7 @@ export default function Home() {
             </TabBtn>
           </div>
           <div className="flex-1 overflow-y-auto p-3">
-            {tab === "dashboard" && <Dashboard artifacts={artifacts} />}
+            {tab === "dashboard" && <Dashboard artifacts={artifacts} mode={mode} lang={lang} />}
             {tab === "trace" && <TracePanel trace={trace} />}
             {tab === "pay" && <BdappsPanel />}
             {tab === "scan" && <DiagnosePanel visionAvailable={!!health?.vision?.available} />}

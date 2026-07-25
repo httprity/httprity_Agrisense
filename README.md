@@ -140,10 +140,11 @@ Implements the official **bdapps TAP / CaaS API** (`ROB-API-DGD v1.1.3`) in **sa
 | 4 | `POST /subscription/otp/verify` | Verify OTP → `REGISTERED` |
 | 5 | `POST /caas/direct/debit` | **Charge** → deducts balance, returns `internalTrxId`, `referenceId`, receipt |
 
-- Success = `statusCode: "S1000"`. Real error codes handled: **`E1313`** (auth failed), **`E1326`** (insufficient balance), **`E1308`** (charging error), **`E1850/E1851/E1852`** (OTP invalid/expired/max-attempts).
+- Success = `statusCode: "S1000"`. Real error codes handled: **`E1313`** (auth failed), **`E1325`** (invalid MSISDN format), **`E1326`** (insufficient balance), **`E1308`** (charging error), **`E1850/E1851/E1852`** (OTP invalid/expired/max-attempts). `subscriberId` is validated against the official `^01[3-9][0-9]{8}$` rule before any call.
 - Holds a **real operator balance** (`.data/bdapps-state.json`) that is deducted on debit; direct-debit is **idempotent** by `externalTrxId`.
 - **Credentials never touch the browser:** the whole flow runs server-side at `/api/bdapps/checkout` using env credentials. The **password is masked** in every logged request and the **OTP is masked** (delivered by SMS in production).
 - Try it live in the **💳 bdapps Pay** tab — it shows the full request/response for each step, the balance deduction, and a printed receipt.
+- **Same code path against the real gateway:** set `BDAPPS_MODE=live` with an application provisioned on developer.bdapps.com and the identical request bodies are POSTed to `https://developer.bdapps.com` instead of the simulator — checkout logic, step log and UI are unchanged, only the transport moves. Without real credentials `live` falls back to the simulator rather than pretending a live charge happened, and `/api/health` reports the mode that actually ran.
 
 The AI agent can also drive the whole flow itself via the `bdapps_checkout` tool when a farmer asks to buy inputs.
 
