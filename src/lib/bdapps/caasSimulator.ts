@@ -143,13 +143,20 @@ async function loadState(): Promise<SimState> {
   const s = await readJson<SimState | null>(STATE_FILE, null);
   if (!s || !s.subscribers) {
     const fresh = defaultState();
-    await writeJson(STATE_FILE, fresh);
+    await saveState(fresh);
     return fresh;
   }
   return s;
 }
+// Best-effort: on a read-only host the balance simply won't persist across
+// requests, but a checkout must still complete and return its receipt rather
+// than throwing a 500 mid-charge.
 async function saveState(s: SimState): Promise<void> {
-  await writeJson(STATE_FILE, s);
+  try {
+    await writeJson(STATE_FILE, s);
+  } catch {
+    /* read-only storage — state stays in-memory for this request only */
+  }
 }
 
 /**

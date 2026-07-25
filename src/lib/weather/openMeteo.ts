@@ -1,4 +1,5 @@
 import type { GeoLocation, WeatherReport, DailyWeather } from "@/lib/types";
+import { readJson, writeJson } from "@/lib/util/dataStore";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Open-Meteo integration — a REAL external weather service, no API key required.
@@ -22,7 +23,7 @@ const BD_ALIASES: Record<string, string> = {
   "coxs bazar": "Cox's Bazar",
 };
 
-async function fetchJson(url: string, timeoutMs = 12000): Promise<any> {
+async function fetchOnce(url: string, timeoutMs: number): Promise<any> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -35,6 +36,20 @@ async function fetchJson(url: string, timeoutMs = 12000): Promise<any> {
     return await res.json();
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/**
+ * Fetch with ONE retry after a short backoff. A transient hiccup on venue wifi
+ * (the single most likely demo-day failure) should not lose the forecast when a
+ * second attempt would succeed.
+ */
+async function fetchJson(url: string, timeoutMs = 12000): Promise<any> {
+  try {
+    return await fetchOnce(url, timeoutMs);
+  } catch {
+    await new Promise((r) => setTimeout(r, 600));
+    return await fetchOnce(url, timeoutMs);
   }
 }
 
@@ -64,11 +79,59 @@ export async function geocode(place: string): Promise<GeoLocation> {
   };
 }
 
-/** Fetch a real multi-day forecast for a coordinate and derive an agronomic summary. */
-export async function getForecast(
-  location: GeoLocation,
-  days = 14,
-): Promise<WeatherReport> {
+// ── Last-good forecast cache ─────────────────────────────────────────────────
+// A real forecast fetched minutes ago is still real data. Caching the last good
+// forecast per location means a mid-demo network drop degrades to "cached live
+// forecast" (clearly labelled) instead of losing the grounding entirely. The
+// cache lives under .data/, so it never ships and never touches git.
+const WEATHER_CACHE = "weather-cache.json";
+const cacheKey = (loc: GeoLocation) => `${loc.latitude.toFixed(2)},${loc.longitude.toFixed(2)}`;
+
+async function cacheForecast(loc: GeoLocation, report: WeatherReport): Promise<void> {
+  try {
+    const store = await readJson<Record<string, WeatherReport>>(WEATHER_CACHE, {});
+    store[cacheKey(loc)] = report;
+    await writeJson(WEATHER_CACHE, store);
+  } catch {
+    /* caching is best-effort — never let it break a live fetch */
+  }
+}
+
+async function readCachedForecast(loc: GeoLocation): Promise<WeatherReport | null> {
+  try {
+    const store = await readJson<Record<string, WeatherReport>>(WEATHER_CACHE, {});
+    return store[cacheKey(loc)] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fetch a real multi-day forecast, caching the result. If the live service is
+ * unreachable AND a previous forecast for this location is cached, return that
+ * (with its source relabelled so the agent discloses it is cached, never passing
+ * it off as a fresh forecast). Only when there is no cache at all does this throw
+ * — and the agent then falls back to seasonal norms with an explicit caveat.
+ */
+export async function getForecast(location: GeoLocation, days = 14): Promise<WeatherReport> {
+  try {
+    const report = await fetchForecast(location, days);
+    await cacheForecast(location, report);
+    return report;
+  } catch (err) {
+    const cached = await readCachedForecast(location);
+    if (cached) {
+      return {
+        ...cached,
+        source: `${cached.source} [CACHED — fetched ${cached.fetchedAt}; live service unreachable now]`,
+      };
+    }
+    throw err;
+  }
+}
+
+/** Live fetch + agronomic summary (no caching — see getForecast). */
+async function fetchForecast(location: GeoLocation, days = 14): Promise<WeatherReport> {
   const params = new URLSearchParams({
     latitude: String(location.latitude),
     longitude: String(location.longitude),

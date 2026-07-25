@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { upsertFarm, saveArtifacts, appendMessages, getFarm } from "../src/lib/memory/store";
+import { upsertFarm, saveArtifacts, appendMessages, getFarm, deleteFarm } from "../src/lib/memory/store";
 
 // Regression test for the lost-artifact race: many concurrent read-modify-write
 // operations on the same farm must NOT clobber each other (the store mutex).
@@ -23,6 +23,7 @@ test("concurrent saveArtifacts + appendMessages all survive", async () => {
     assert.ok(rec!.artifacts?.[k], `artifact ${k} survived parallel writes`);
   }
   assert.equal(rec!.messages.length, 2, "both messages survived");
+  await deleteFarm(id); // keep the shared store clean for demos/deploys
 });
 
 test("later saveArtifacts merges without dropping earlier keys", async () => {
@@ -33,4 +34,5 @@ test("later saveArtifacts merges without dropping earlier keys", async () => {
   const rec = await getFarm(id);
   assert.ok(rec!.artifacts?.weather, "weather retained after second save");
   assert.ok(rec!.artifacts?.financials, "financials added");
+  await deleteFarm(id); // keep the shared store clean for demos/deploys
 });

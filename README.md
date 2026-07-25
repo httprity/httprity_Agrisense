@@ -51,6 +51,21 @@ Run the tests:
 npm test
 ```
 
+### Deploying
+
+For the in-person demo, run a production build on any machine with a **writable filesystem** (your laptop, or a VPS):
+
+```bash
+npm run build && npm start   # serves http://localhost:3000
+```
+
+AgriSense persists farm memory, the bdapps operator balance and the RAG vector-index cache as JSON under `.data/`. That directory must be writable:
+
+- **Laptop / VPS / container** (recommended for the demo) — full functionality.
+- **Serverless** (Vercel, Netlify) — the filesystem is read-only, so cross-session memory and the bdapps balance won't persist between requests. The app **degrades gracefully rather than crashing**: every answer, checkout receipt and recommendation still returns; only persistence is skipped, and RAG runs BM25-lexical (semantic embeddings re-compute per cold start). If you deploy to a URL for the submission link, prefer a long-running Node host so the persistence and payment features work as shown.
+
+`.data/` is git-ignored, so a fresh host starts with empty memory and a full 5,000 BDT demo balance.
+
 ---
 
 ## 🧠 The five agentic behaviors (what judges look for)
@@ -93,7 +108,7 @@ Browser (React)  ──►  /api/agent (NDJSON stream)  ──►  Agent Orchest
 - **LLM:** **provider-agnostic** — OpenAI **`gpt-4o`** or Google **Gemini `gemini-2.5-flash`**, auto-detected from whichever key is set, via direct REST (native function-calling). No SDK — no version surprises. A single neutral message/tool format (`lib/llm/shared.ts`) is translated per provider by adapters.
 - **Embeddings:** OpenAI **`text-embedding-3-small`** or Gemini **`gemini-embedding-001`** power semantic RAG; the vector index is cached to `.data/kb-index.json`.
 - **Vision:** leaf-image disease detection uses the active provider's vision model (`gpt-4o` / `gemini-2.5-flash`).
-- **Resilience:** the Gemini tool-response role auto-negotiates (`function`/`user`); on any LLM failure the deterministic engine takes over so the numbers still compute.
+- **Resilience:** the Gemini tool-response role auto-negotiates (`function`/`user`); on any LLM failure the deterministic engine takes over so the numbers still compute. The weather call **retries once** and caches the **last good forecast** per location — a mid-session network drop degrades to a clearly-labelled *cached* forecast, and only a cold failure with no cache falls back to seasonal norms (with an explicit caveat, never presented as live).
 
 ---
 
@@ -195,6 +210,8 @@ Three official documents were **downloaded and ingested during the event** (PDFs
 The extracted values live in **`src/data/authoritative.ts` — a single source of truth** that generates *both* the RAG corpus text *and* the numbers used by the fertilizer scheduler, financial engine and season planner. Change a dose there and the retrieval index, the dashboard citation and the computed plan all change together — the knowledge base genuinely governs the outputs.
 
 Retrieval is **hybrid**: BM25 lexical (always on, deterministic) blended with semantic embeddings, cached to `.data/kb-index.json`. Retrieved passages appear in the dashboard with publisher, year, page-bearing titles and source links, and per-card "Grounded in" citation chips sit beside the crop ranking, fertilizer schedule and pest advice. The remaining corpus (soil suitability, IPM, irrigation, post-harvest) is compiled from public SRDI/DAE/FAO guidance and labelled accordingly.
+
+**Scope, stated plainly:** the retrieved knowledge grounds the *values* (fertilizer doses, sowing windows, yields) and the *explanation* behind every recommendation — each crop is retrieved for separately, so its citations are its own. The crop-*ranking* step itself is a transparent deterministic scorer (season/soil/water/climate/budget/profit/risk), not an LLM judgement, so it is inspectable and reproducible. RAG governs the numbers and the reasoning; the scorer decides the order.
 
 ---
 

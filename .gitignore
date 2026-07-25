@@ -31,3 +31,6 @@ yarn-debug.log*
 yarn-error.log*
 .vercel
 *.tsbuildinfo
+
+# release-audit scratch scripts (kept locally as evidence, not shipped)
+/audit/

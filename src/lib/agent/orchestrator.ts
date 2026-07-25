@@ -273,8 +273,10 @@ function buildDigest(ctx: AgentContext): string {
   if (selected) parts.push(`SELECTED CROP (authoritative): ${selected.name}`);
   if (a.weather) {
     const w = a.weather;
+    const cached = typeof w.source === "string" && w.source.includes("CACHED");
     parts.push(
-      `WEATHER (${w.source}): now ${w.current.temperatureC}°C; next 7d ${w.summary.totalRainMm7d}mm rain, ${w.summary.avgTMinC}-${w.summary.avgTMaxC}°C; heavy-rain days: ${w.summary.heavyRainDays.join(", ") || "none"}.`,
+      `WEATHER (${w.source}): now ${w.current.temperatureC}°C; next 7d ${w.summary.totalRainMm7d}mm rain, ${w.summary.avgTMinC}-${w.summary.avgTMaxC}°C; heavy-rain days: ${w.summary.heavyRainDays.join(", ") || "none"}.` +
+        (cached ? " NOTE: this forecast is CACHED (the live service was unreachable) — tell the farmer the weather figures are from the last successful fetch, not live right now." : ""),
     );
   } else {
     // No live forecast this run (lookup failed, or planting is beyond the
@@ -356,10 +358,18 @@ async function persist(ctx: AgentContext, userMsg: string, answer: string): Prom
     { role: "user", content: userMsg },
     { role: "assistant", content: answer },
   ];
-  // Save all computed artifacts ONCE, awaited, behind the store mutex — so the
-  // dashboard survives a page refresh (fixes the lost-artifact race).
-  if (Object.keys(ctx.artifacts).length > 0) {
-    await saveArtifacts(ctx.farmId, ctx.artifacts);
+  // Persistence is BEST-EFFORT: on a read-only host (e.g. a serverless deploy)
+  // the disk write fails, but the answer has already been streamed to the farmer
+  // — losing cross-session memory must never turn into a failed request. Swallow
+  // and trace the error instead of letting it bubble to the run's error handler.
+  try {
+    // Save all computed artifacts ONCE, awaited, behind the store mutex — so the
+    // dashboard survives a page refresh (fixes the lost-artifact race).
+    if (Object.keys(ctx.artifacts).length > 0) {
+      await saveArtifacts(ctx.farmId, ctx.artifacts);
+    }
+    await appendMessages(ctx.farmId, msgs);
+  } catch (e: any) {
+    trace(ctx, { type: "info", label: `Memory not persisted this turn (read-only storage?): ${e?.message || e}` });
   }
-  await appendMessages(ctx.farmId, msgs);
 }

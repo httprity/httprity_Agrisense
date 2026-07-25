@@ -110,3 +110,13 @@ export async function getHistory(farmId: string): Promise<ChatMessage[]> {
   const rec = await getFarm(farmId);
   return rec?.messages ?? [];
 }
+
+export async function deleteFarm(farmId: string): Promise<void> {
+  return withLock(async () => {
+    const store = await load();
+    if (store[farmId]) {
+      delete store[farmId];
+      await persist(store);
+    }
+  });
+}
